@@ -229,3 +229,117 @@ select {
     51vw 92vh 2px white, 59vw 78vh 1px white;
   animation: twinkle 6s infinite linear reverse;
 }
+
+/* Responsive registration form */
+body {
+  display: block;
+  min-width: 320px;
+  min-height: 100vh;
+  padding: clamp(14px, 3vw, 32px);
+  overflow-x: hidden;
+}
+
+.body2 {
+  width: min(100%, 880px);
+  height: auto;
+  margin: 0 auto;
+  padding: clamp(20px, 5vw, 48px);
+}
+
+.body3 {
+  width: 100%;
+  font-size: 1rem;
+}
+
+.body2 h1 {
+  font-size: clamp(1.8rem, 5vw, 2.5rem);
+}
+
+.register-content,
+.register-form,
+.body2 form {
+  width: 100%;
+}
+
+.register-content > p {
+  line-height: 1.6;
+  text-align: center;
+}
+
+.body2 .input-group {
+  margin: 24px 0;
+}
+
+.body2 .input-group input {
+  width: 100%;
+  min-width: 0;
+  font-size: 1rem;
+}
+
+.body2 .input-group label {
+  font-size: 1rem;
+}
+
+.body2 .input-group input:focus + label,
+.body2 .input-group input:valid + label {
+  top: -14px;
+  font-size: 0.9rem;
+}
+
+.age {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  align-items: end;
+  margin: 24px 0;
+}
+
+.age > label {
+  grid-column: 1 / -1;
+}
+
+.day,
+.month,
+.year {
+  min-width: 0;
+}
+
+.age select {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  font-size: 0.9rem;
+}
+
+.body2 .checkbox-group {
+  gap: 10px;
+  line-height: 1.5;
+}
+
+.body2 .checkbox-group input {
+  flex: 0 0 auto;
+}
+
+.body2 .submit-btn {
+  margin-top: 12px;
+}
+
+@media (max-width: 480px) {
+  body {
+    padding: 12px;
+  }
+
+  .body2 {
+    padding: 20px 16px;
+    border-radius: 16px;
+  }
+
+  .age {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .age > label {
+    grid-column: auto;
+  }
+}
