@@ -1,94 +1,234 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="uk">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Film Space</title>
-    <link rel="stylesheet" href="FilmSpace.css">
-     <link rel="icon" href="photo_5395866336107822839_w.jpg" type="image/x-icon">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Film Space — Онлайн-кінотеатр</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="FilmSpace.css">
+  <link rel="icon" href="logo.png" type="image/png">
 </head>
 <body>
+  <!-- Cosmic animated background -->
+  <div class="cosmos-bg" aria-hidden="true">
     <div class="stars"></div>
-<div class="shooting-star"></div>
-<div class="shooting-star"></div>
-<div class="shooting-star"></div>
-<div class="shooting-star"></div>
-<div class="shooting-star"></div>
-<header>
-        <div class="header-text">
-        <div class="logo-container">
-            <img src="photo_5395866336107822839_w.jpg" alt="Film Space Logo" class="logo">
-        </div>
-            <h1>Film Space</h1>
-            </div>
-                <div class="search-box">
-                    <input type="text" placeholder="   пошук...">
-                    <button aria-label="пошук"><svg width="50px" height="50px" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><g id="SVGRepo_bgCarrier" stroke-width="0"></g><g id="SVGRepo_tracerCarrier" stroke-linecap="round" stroke-linejoin="round"></g><g id="SVGRepo_iconCarrier"> <g id="Interface / Search_Magnifying_Glass"> <path id="Vector" d="M15 15L21 21M10 17C6.13401 17 3 13.866 3 10C3 6.13401 6.13401 3 10 3C13.866 3 17 6.13401 17 10C17 13.866 13.866 17 10 17Z" stroke="#000000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path> </g> </g></svg></button>
-                </div>
-            <div class="user-actions">      
-               <a href="authorization.html" aria-label="авторизація">авторизація</a>
-            </div>
-</header>
-    <div class="body2">
-        <div class="poster-and-about">
-        <div class="preview-poster">
-        <img src="images (1).jpg" alt="Kino Image" class="kino-image">
-        </div>
-        <div class="about-text">
-        <h1>Про що фільм "Лего фільм":</h1>
-        <p>це історія про простого будівельника Еммета, який випадково знаходить таємничий артефакт і потрапляє в небезпечну пригоду, щоб врятувати світ LEGO від злого диктатора, який хоче його склеїти разом. Еммет, незважаючи на свою невпевненість, стає частиною команди героїв, включно з Бетменом та іншими персонажами, щоб зупинити тирана. </p>
-       </div>
-       </div>
-        <div class="film-and-main">
-         <div class="main-text">
-        <p>якість: 4к</p>
-        <p>рік виходу: 2014</p>
-        <p>вік. рейтинг: 6+</p>
-        <p>країна: Леголенд</p>
-        <p>жанр: сімейна комедія</p>
-        <p>тривалість: 101 хв</p>
-        <p>режисер: Філ Лорд, Кріс Міллер</p>
-        <p>акторський склад: Кріс Претт, Вілл Феррелл, Елізабет Бенкс, Морган Фрімен, Ліам Нісон, Вуді Гаррельсон, Чарлі Дей, Нік Офферман, Альберт Брукс, Тіна Фей</p>
-        <p>бюджет: $60 млн</p>
-        </div>
-       <div class="film">
-       <iframe width="907" height="519" src="https://www.youtube.com/embed/ZtQHxno7yzw" title="Все грехи фильма &quot;ЛЕГО Фильм&quot;" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
-     </div>
-        </div>
-       <div class="other-posters">
-     <img src="65695c496acd3.jpg" alt="Lego2" class="Lego-2-image">
-      <img src="20250803212535!Lego_Фільм._Ніндзяго_(плакат_фільму).jpg" alt="LegoNinjago" class="Lego-ninjago-image">
-    <img src="dBlK1K5moTeDyHQjCaogfH38Qew.jpg" alt="LegoBatman" class="Lego-batman-image">
+    <div class="shooting-star"></div>
+    <div class="shooting-star"></div>
+    <div class="shooting-star"></div>
+    <div class="shooting-star"></div>
+    <div class="shooting-star"></div>
+  </div>
+
+  <!-- Cinema mode backdrop -->
+  <div id="cinema-backdrop" class="cinema-backdrop" hidden></div>
+
+  <!-- Sticky glassmorphic header -->
+  <header class="site-header">
+    <div class="header-inner">
+      <a href="#catalog" class="brand" id="brand-link" aria-label="Film Space — На головну">
+        <span class="logo-container">
+          <img src="logo.png" alt="Film Space Logo" class="logo">
+        </span>
+        <span class="brand-title">Film <span>Space</span></span>
+      </a>
+
+      <nav class="main-nav" aria-label="Основна навігація">
+        <button type="button" class="nav-btn is-active" data-nav="catalog">Каталог</button>
+        <button type="button" class="nav-btn" data-nav="series">Серіали</button>
+        <button type="button" class="nav-btn" data-nav="top">Топ</button>
+        <button type="button" class="nav-btn" data-nav="new">Новинки</button>
+        <button type="button" class="nav-btn" data-nav="watchlist">
+          Обране <span class="nav-badge" id="watchlist-badge" hidden>0</span>
+        </button>
+        <button type="button" class="nav-btn" data-nav="history">Історія</button>
+      </nav>
+
+      <div class="search-box" role="search">
+        <input
+          type="search"
+          id="search-input"
+          placeholder=" Пошук  . . . "
+          autocomplete="off"
+          aria-label="Пошук фільмів"
+        >
+        <button type="button" id="search-clear" class="search-clear" aria-label="Очистити пошук" hidden>&times;</button>
+        <button type="button" id="search-submit" class="search-submit" aria-label="Шукати">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M15 15L21 21M10 17C6.13401 17 3 13.866 3 10C3 6.13401 6.13401 3 10 3C13.866 3 17 6.13401 17 10C17 13.866 13.866 17 10 17Z" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <div id="search-dropdown" class="search-dropdown" role="listbox" hidden></div>
+      </div>
+
+      <div class="user-actions" id="user-actions">
+        <a href="authorization.html" class="auth-btn">Авторизація</a>
+      </div>
+      <input type="file" id="avatar-file-input" accept="image/*" hidden>
     </div>
-    <div class="comment-section">
-        <svg width="100px" height="100px" viewBox="-0.5 0 21 21" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" fill="#000000"><g id="SVGRepo_bgCarrier" stroke-width="0"></g><g id="SVGRepo_tracerCarrier" stroke-linecap="round" stroke-linejoin="round"></g><g id="SVGRepo_iconCarrier"> <title>profile_close_round [#ffffff]</title> <desc>Created with Sketch.</desc> <defs> </defs> <g id="Page-1" stroke="none" stroke-width="1" fill="none" fill-rule="evenodd"> <g id="Dribbble-Light-Preview" transform="translate(-60.000000, -2159.000000)" fill="#ffffff"> <g id="icons" transform="translate(56.000000, 160.000000)"> <path d="M18.0831232,2004.88392 C18.0831232,2002.72059 16.2518424,2000.96129 14,2000.96129 C11.7481576,2000.96129 9.91687685,2002.72059 9.91687685,2004.88392 C9.91687685,2007.04724 11.7481576,2008.80654 14,2008.80654 C16.2518424,2008.80654 18.0831232,2007.04724 18.0831232,2004.88392 M21.9457577,2018.61311 L20.1246847,2018.61311 C19.5612137,2018.61311 19.1039039,2018.17377 19.1039039,2017.63245 C19.1039039,2017.09113 19.5612137,2016.65179 20.1246847,2016.65179 L20.5625997,2016.65179 C21.26898,2016.65179 21.790599,2015.96828 21.5231544,2015.33968 C20.2869889,2012.43301 17.3838883,2010.76785 14,2010.76785 C10.6161117,2010.76785 7.71301112,2012.43301 6.47684559,2015.33968 C6.20940102,2015.96828 6.73102,2016.65179 7.43740031,2016.65179 L7.87531527,2016.65179 C8.43878626,2016.65179 8.89609606,2017.09113 8.89609606,2017.63245 C8.89609606,2018.17377 8.43878626,2018.61311 7.87531527,2018.61311 L6.05424234,2018.61311 C4.77826636,2018.61311 3.77381806,2017.49222 4.04432497,2016.29483 C4.78745338,2013.00081 7.10768812,2010.56976 10.1639058,2009.46652 C8.76951924,2008.38878 7.87531527,2006.73736 7.87531527,2004.88392 C7.87531527,2001.40161 11.0234032,1998.62635 14.7339414,1999.04116 C17.422678,1999.34125 19.6500217,2001.39964 20.0532301,2003.97191 C20.4002955,2006.18917 19.4560733,2008.21423 17.8360942,2009.46652 C20.8923119,2010.56976 23.2125466,2013.00081 23.955675,2016.29483 C24.2261819,2017.49222 23.2217336,2018.61311 21.9457577,2018.61311 M16.1650761,2016.93913 L15.443384,2017.63245 L16.1650761,2018.32577 C16.5642013,2018.70921 16.5642013,2019.32997 16.1650761,2019.71242 C15.7669715,2020.09586 15.1208173,2020.09586 14.721692,2019.71242 L14,2019.0191 L13.278308,2019.71242 C12.8791827,2020.09586 12.2330285,2020.09586 11.8349239,2019.71242 C11.4357987,2019.32997 11.4357987,2018.70921 11.8349239,2018.32577 L12.556616,2017.63245 L11.8349239,2016.93913 C11.4357987,2016.55569 11.4357987,2015.93493 11.8349239,2015.55248 C12.2330285,2015.16904 12.8791827,2015.16904 13.278308,2015.55248 L14,2016.2458 L14.721692,2015.55248 C15.1208173,2015.16904 15.7669715,2015.16904 16.1650761,2015.55248 C16.5642013,2015.93493 16.5642013,2016.55569 16.1650761,2016.93913" id="profile_close_round-[#ffffff]"> </path> </g> </g> </g> </g></svg>
-        <div class="comments">
-        <div class="name-email">
-        <div class="comment-name">
-         <div class="input-group">
-            <input type="text" id="username" name="username" required placeholder=" ">
-            <label for="username">Ваше ім'я:</label>
-        </div> 
+  </header>
+
+  <!-- Main glassmorphic container -->
+  <main class="body2" id="app-main">
+    <!-- CATALOG VIEW -->
+    <section id="catalog-view" aria-label="Каталог фільмів">
+      <!-- Gemini-style Welcome Greeting -->
+      <div id="greeting-banner" class="greeting-banner"></div>
+
+      <!-- Featured Hero Carousel with Outer Hyperspace Stage -->
+      <div id="hero-stage" class="hero-stage">
+        <canvas id="hyperspace-canvas" class="hyperspace-canvas" aria-hidden="true"></canvas>
+        <div id="hero-section" class="hero-card"></div>
+      </div>
+
+      <!-- Themed Collections Strip -->
+      <section id="collections-section" class="collections-section" aria-label="Тематичні підбірки"></section>
+
+      <!-- Section Heading & Controls -->
+      <div class="catalog-toolbar">
+        <div class="catalog-heading-row">
+          <div>
+            <h1 id="catalog-title" class="section-title">Каталог фільмів</h1>
+            <p id="catalog-subtitle" class="section-subtitle">Обирайте улюблене кіно у високій якості</p>
+          </div>
+          <div class="toolbar-right">
+            <span id="results-count" class="results-count"></span>
+            <button type="button" id="roulette-open-btn" class="roulette-btn">🎲 Випадковий фільм</button>
+            <button type="button" id="clear-history-btn" class="ghost-btn" hidden>Очистити історію</button>
+          </div>
         </div>
-        <div class="comment-email">
-        <div class="input-group">
-            <input type="email" id="email" name="email" required placeholder=" ">
-            <label for="email">Ваш e-mail:</label>
+
+        <!-- Active Collection / Person Filter Banner -->
+        <div id="active-filter-bar" class="active-filter-bar" hidden></div>
+
+        <div class="filters-row" id="filters-row">
+          <div class="genre-chips" id="genre-chips" role="group" aria-label="Фільтр за жанром"></div>
         </div>
+
+        <div class="advanced-filters-row" id="advanced-filters-row">
+          <div class="quality-chips" id="quality-chips" role="group" aria-label="Фільтр за якістю">
+            <button type="button" class="chip is-active" data-quality="all">Усі якості</button>
+            <button type="button" class="chip" data-quality="4K UHD">4K UHD</button>
+            <button type="button" class="chip" data-quality="Full HD">Full HD</button>
+          </div>
+
+          <div class="select-filters">
+            <label class="sort-control" aria-label="Фільтр за роками">
+              <span>Роки:</span>
+              <select id="year-select">
+                <option value="all">Усі роки</option>
+                <option value="2020s">2020–2026</option>
+                <option value="2010s">2010–2019</option>
+                <option value="classic">Класика до 2010</option>
+              </select>
+            </label>
+            <label class="sort-control" aria-label="Мінімальний рейтинг">
+              <span>Рейтинг:</span>
+              <select id="rating-select">
+                <option value="0">Будь-який</option>
+                <option value="8.5">Від 8.5+</option>
+                <option value="8.0">Від 8.0+</option>
+                <option value="7.0">Від 7.0+</option>
+              </select>
+            </label>
+            <label class="sort-control" aria-label="Сортування">
+              <span>Сортувати:</span>
+              <select id="sort-select">
+                <option value="popular">За популярністю</option>
+                <option value="rating">За рейтингом</option>
+                <option value="newest">Найновіші</option>
+                <option value="title">За назвою (А–Я)</option>
+              </select>
+            </label>
+          </div>
         </div>
+      </div>
+
+      <!-- Movie Grid -->
+      <div id="movies-grid" class="movies-grid" aria-live="polite"></div>
+
+      <!-- Empty State -->
+      <div id="empty-state" class="empty-state" hidden>
+        <div class="empty-icon" aria-hidden="true">🎬</div>
+        <h2 id="empty-title">Фільмів не знайдено</h2>
+        <p id="empty-text">Спробуйте змінити параметри пошуку або скинути фільтри.</p>
+        <button type="button" id="empty-reset-btn" class="submit-btn compact-btn">Показати весь каталог</button>
+      </div>
+    </section>
+
+    <!-- MOVIE / SERIES DETAIL VIEW -->
+    <section id="detail-view" aria-label="Сторінка фільму" hidden></section>
+
+    <!-- USER PROFILE VIEW -->
+    <section id="profile-view" aria-label="Особистий профіль" hidden></section>
+
+    <!-- Footer -->
+    <footer class="site-footer">
+      <div class="footer-brand">
+        <img src="logo.png" alt="Film Space" class="footer-logo">
+        <div>
+          <strong>Film Space</strong>
+          <p>Космічна колекція кіно у високій якості</p>
         </div>
-        <div class="comment-comment">
-        <div class="input-group">
-            <input type="text" id="comment" name="comment" required placeholder=" ">
-            <label for="comment">Додати коментар</label>
-        </div>
-        <button type="submit" class="submit-btn">Додати коментар</button>
-        </div>
-        </div>
-    </div>
-    <footer>
-        <p>&copy; 2024 Kino. All rights reserved.</p>
+      </div>
+      <p class="footer-copy">&copy; 2026 Film Space. Усі права захищено.</p>
     </footer>
-</div>
+  </main>
+
+  <!-- Quick Trailer Preview Modal -->
+  <div id="trailer-modal" class="fs-modal" role="dialog" aria-modal="true" aria-labelledby="trailer-modal-title" hidden>
+    <div class="fs-modal-backdrop" data-close-modal="trailer"></div>
+    <div class="fs-modal-dialog trailer-dialog">
+      <div class="fs-modal-head">
+        <div>
+          <h2 id="trailer-modal-title">Трейлер</h2>
+          <p id="trailer-modal-meta" class="fs-modal-sub"></p>
+        </div>
+        <button type="button" class="icon-circle-btn" data-close-modal="trailer" aria-label="Закрити">&times;</button>
+      </div>
+      <div class="trailer-modal-frame">
+        <iframe
+          id="trailer-modal-iframe"
+          src=""
+          title="Швидкий перегляд трейлера"
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+          referrerpolicy="strict-origin-when-cross-origin"
+          allowfullscreen
+        ></iframe>
+      </div>
+      <div class="fs-modal-foot">
+        <button type="button" class="secondary-btn" data-close-modal="trailer">Закрити</button>
+        <button type="button" class="primary-btn" id="trailer-open-movie-btn">Перейти до фільму →</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Random Movie Roulette Modal -->
+  <div id="roulette-modal" class="fs-modal" role="dialog" aria-modal="true" aria-labelledby="roulette-title" hidden>
+    <div class="fs-modal-backdrop" data-close-modal="roulette"></div>
+    <div class="fs-modal-dialog roulette-dialog">
+      <div class="fs-modal-head">
+        <div>
+          <h2 id="roulette-title">🎲 Кіно-рулетка Film Space</h2>
+          <p id="roulette-subtitle" class="fs-modal-sub">Підбираємо ідеальний фільм на вечір</p>
+        </div>
+        <button type="button" class="icon-circle-btn" data-close-modal="roulette" aria-label="Закрити">&times;</button>
+      </div>
+      <div id="roulette-body" class="roulette-body"></div>
+      <div class="fs-modal-foot roulette-foot">
+        <button type="button" class="secondary-btn" id="roulette-spin-again">🎲 Крутити ще</button>
+        <button type="button" class="primary-btn" id="roulette-go-btn">▶ Відкрити фільм</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast notifications -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="js/movies.js"></script>
+  <script src="js/storage.js"></script>
+  <script src="js/i18n.js"></script>
+  <script src="js/app.js"></script>
 </body>
 </html>
