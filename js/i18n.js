@@ -305,7 +305,9 @@
       trailerFallbackHint: "Для цього тайтла трейлер можна переглянути прямо на YouTube",
       openYoutubeTrailerBtn: "▶ Дивитись трейлер на YouTube",
       awardsFactPrefix: "🏆 Нагороди та номінації: ",
-      globalDbConnected: "🌐 Світова база кіно"
+      globalDbConnected: "🌐 Світова база кіно",
+      searchAutoFixedTypo: "✨ Автовиправлення запиту:",
+      searchAutoFixedLayout: "⌨ Розкладка клавіатури:"
     },
 
     ru: {
@@ -542,7 +544,9 @@
       trailerFallbackHint: "Для этого тайтла трейлер можно посмотреть прямо на YouTube",
       openYoutubeTrailerBtn: "▶ Смотреть трейлер на YouTube",
       awardsFactPrefix: "🏆 Награды и номинации: ",
-      globalDbConnected: "🌐 Мировая база кино"
+      globalDbConnected: "🌐 Мировая база кино",
+      searchAutoFixedTypo: "✨ Автоисправление запроса:",
+      searchAutoFixedLayout: "⌨ Раскладка клавиатуры:"
     },
 
     en: {
@@ -779,7 +783,9 @@
       trailerFallbackHint: "You can watch the official trailer for this title directly on YouTube",
       openYoutubeTrailerBtn: "▶ Watch Trailer on YouTube",
       awardsFactPrefix: "🏆 Awards & Nominations: ",
-      globalDbConnected: "🌐 Global Cinema DB"
+      globalDbConnected: "🌐 Global Cinema DB",
+      searchAutoFixedTypo: "✨ Auto-corrected query:",
+      searchAutoFixedLayout: "⌨ Keyboard layout fixed:"
     }
   };
 
@@ -1267,6 +1273,13 @@
         director: tr.director || movie.director,
         description: tr.description || movie.description
       };
+    },
+    getMovieTitleVariants(movieId) {
+      const trMap = MOVIES_T[movieId];
+      if (!trMap) return [];
+      return Object.values(trMap)
+        .map((t) => t && t.title)
+        .filter(Boolean);
     },
     getSearchHaystack(movie) {
       const chunks = [

@@ -1,4 +1,4 @@
-const CACHE_NAME = "filmspace-shell-v6";
+const CACHE_NAME = "filmspace-shell-v7";
 const CORE_ASSETS = [
   "./",
   "./index.html",
@@ -17,6 +17,7 @@ const CORE_ASSETS = [
   "./js/storage.js",
   "./js/i18n.js",
   "./js/catalog-api.js",
+  "./js/search-engine.js",
   "./js/app.js",
   "./js/auth.js"
 ];

@@ -4,6 +4,7 @@
   const Store = window.FilmSpaceStore;
   const I18n = window.FilmSpaceI18n;
   const CatalogAPI = window.FilmSpaceCatalogAPI;
+  const SearchEngine = window.FilmSpaceSearch;
   const t = (key, vars) => I18n.t(key, vars);
 
   const globalState = {
@@ -15,9 +16,12 @@
     feedSeq: 0,
     searchQuery: "",
     searchItems: [],
+    searchCorrected: null,
+    searchCorrectionReason: null,
     searchLoading: false,
     searchDebounceTimer: null,
     searchSeq: 0,
+    searchActiveIdx: -1,
     personQuery: "",
     personItems: [],
     detailSeq: 0
@@ -55,6 +59,7 @@
   // DOM refs
   const els = {
     catalogView: document.getElementById("catalog-view"),
+    siteHeader: document.querySelector(".site-header"),
     detailView: document.getElementById("detail-view"),
     profileView: document.getElementById("profile-view"),
     adminView: document.getElementById("admin-view"),
@@ -1591,6 +1596,13 @@
       chips.push(`<span class="active-filter-chip">${escapeHtml(t("chipRating", { v: state.minRating }))} <button type="button" data-clear-filter="rating" aria-label="Clear">&times;</button></span>`);
     }
 
+    if (state.search.trim() && globalState.searchQuery === state.search.trim().toLowerCase() && globalState.searchCorrected) {
+      const reasonKey = globalState.searchCorrectionReason === "layout" ? "searchAutoFixedLayout" : "searchAutoFixedTypo";
+      chips.push(
+        `<span class="active-filter-chip is-correction">${escapeHtml(t(reasonKey))} <strong>«${escapeHtml(globalState.searchCorrected)}»</strong></span>`
+      );
+    }
+
     els.activeFilterBar.hidden = chips.length === 0;
     els.activeFilterBar.innerHTML = chips.join("");
 
@@ -1670,25 +1682,37 @@
     if (q.length < 2) {
       globalState.searchQuery = "";
       globalState.searchItems = [];
+      globalState.searchCorrected = null;
+      globalState.searchCorrectionReason = null;
       globalState.searchLoading = false;
       return;
     }
 
-    if (globalState.searchQuery === q.toLowerCase() && globalState.searchItems.length > 0) {
+    if (globalState.searchQuery === q.toLowerCase() && (globalState.searchItems.length > 0 || globalState.searchCorrected)) {
       return;
     }
 
     const run = async () => {
       const seq = ++globalState.searchSeq;
       globalState.searchQuery = q.toLowerCase();
+      globalState.searchCorrected = null;
+      globalState.searchCorrectionReason = null;
       globalState.searchLoading = true;
       if (!els.searchDropdown.hidden) renderSearchDropdown();
       if (state.view === "catalog") renderLoadMoreButton();
 
       try {
-        const items = await CatalogAPI.searchGlobal(q);
-        if (seq !== globalState.searchSeq) return;
-        globalState.searchItems = items.filter((item) => !findLocalDuplicate(item));
+        if (SearchEngine && SearchEngine.smartGlobalSearch) {
+          const res = await SearchEngine.smartGlobalSearch(q);
+          if (seq !== globalState.searchSeq) return;
+          globalState.searchItems = (res.items || []).filter((item) => !findLocalDuplicate(item));
+          globalState.searchCorrected = res.correctedQuery || null;
+          globalState.searchCorrectionReason = res.correctionReason || null;
+        } else {
+          const items = await CatalogAPI.searchGlobal(q);
+          if (seq !== globalState.searchSeq) return;
+          globalState.searchItems = items.filter((item) => !findLocalDuplicate(item));
+        }
       } catch {
         if (seq === globalState.searchSeq) globalState.searchItems = [];
       } finally {
@@ -1707,7 +1731,7 @@
     if (immediate) {
       run();
     } else {
-      globalState.searchDebounceTimer = setTimeout(run, 260);
+      globalState.searchDebounceTimer = setTimeout(run, 230);
     }
   }
 
@@ -1740,8 +1764,11 @@
       const historyItems = Store.getHistory();
       list = historyItems.map((h) => getRawMovieById(h.id)).filter(Boolean);
     } else if (q) {
-      // Combine instant local matches + live global IMDb search results
-      const localMatches = getLocalMovies().filter((m) => I18n.getSearchHaystack(m).includes(q));
+      // Combine instant fuzzy local matches (handles typos & wrong keyboard layout!) + live smart global IMDb search
+      const extraFixed = globalState.searchQuery === q ? globalState.searchCorrected || "" : "";
+      const localMatches = SearchEngine
+        ? SearchEngine.searchLocalFuzzy(getLocalMovies(), state.search.trim(), extraFixed)
+        : getLocalMovies().filter((m) => I18n.getSearchHaystack(m).includes(q));
       const seen = new Set(localMatches.map((m) => m.id));
       const globalMatches =
         globalState.searchQuery === q
@@ -2972,21 +2999,34 @@
       return;
     }
 
-    const localMatches = getLocalMovies().filter((m) => I18n.getSearchHaystack(m).includes(q)).slice(0, 5);
+    const extraFixed = globalState.searchQuery === q ? globalState.searchCorrected || "" : "";
+    const localMatches = (
+      SearchEngine
+        ? SearchEngine.searchLocalFuzzy(getLocalMovies(), raw.trim(), extraFixed)
+        : getLocalMovies().filter((m) => I18n.getSearchHaystack(m).includes(q))
+    ).slice(0, 5);
+    const localIds = new Set(localMatches.map((m) => m.id));
     const globalMatches =
       globalState.searchQuery === q
-        ? globalState.searchItems.slice(0, 8)
+        ? globalState.searchItems.filter((g) => !localIds.has(g.id)).slice(0, 8)
         : [];
+    const corrected = globalState.searchQuery === q ? globalState.searchCorrected : null;
+    const correctionReason = globalState.searchQuery === q ? globalState.searchCorrectionReason : null;
+
+    globalState.searchActiveIdx = -1;
 
     function renderDropdownItems(list) {
       return list
         .map((rawM) => {
           const m = I18n.localizeMovie(rawM);
+          const highlightedTitle = SearchEngine
+            ? SearchEngine.highlightMatch(m.title, raw.trim(), corrected || "")
+            : escapeHtml(m.title);
           return `
         <button type="button" class="search-item" data-movie-id="${escapeHtml(m.id)}">
           <img src="${escapeHtml(m.poster)}" alt="${escapeHtml(m.title)}"${posterFallbackAttr()}>
           <div class="search-item-info">
-            <div class="search-item-title">${escapeHtml(m.title)}${isSeriesType(m) ? ` (${escapeHtml(t("seriesTag"))})` : ""}</div>
+            <div class="search-item-title">${highlightedTitle}${isSeriesType(m) ? ` (${escapeHtml(t("seriesTag"))})` : ""}</div>
             <div class="search-item-meta">${m.year} • ★ ${m.rating.toFixed(1)} • ${escapeHtml(m.genres.slice(0, 2).map((g) => I18n.translateGenre(g)).join(", "))}</div>
           </div>
         </button>
@@ -2999,6 +3039,15 @@
       els.searchDropdown.innerHTML = `<div class="search-empty">${escapeHtml(t("searchEmpty", { q }))}</div>`;
     } else {
       const parts = [];
+      if (corrected) {
+        const label = correctionReason === "layout" ? t("searchAutoFixedLayout") : t("searchAutoFixedTypo");
+        parts.push(`
+          <div class="search-correction-banner">
+            <span>${escapeHtml(label)}</span>
+            <button type="button" class="search-correction-btn" data-apply-correction="${escapeHtml(corrected)}">${escapeHtml(corrected)}</button>
+          </div>
+        `);
+      }
       if (localMatches.length > 0) {
         parts.push(renderDropdownItems(localMatches));
       }
@@ -3009,6 +3058,19 @@
         parts.push(renderDropdownItems(globalMatches));
       }
       els.searchDropdown.innerHTML = parts.join("");
+
+      const applyCorrectionBtn = els.searchDropdown.querySelector("[data-apply-correction]");
+      if (applyCorrectionBtn) {
+        applyCorrectionBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const fixed = applyCorrectionBtn.dataset.applyCorrection;
+          els.searchInput.value = fixed;
+          state.search = fixed;
+          scheduleGlobalSearch(fixed, true);
+          renderSearchDropdown();
+          if (state.view === "catalog") renderCatalogGrid(true);
+        });
+      }
 
       els.searchDropdown.querySelectorAll(".search-item").forEach((item) => {
         item.addEventListener("click", () => {
@@ -3525,8 +3587,28 @@
   });
 
   els.searchInput.addEventListener("keydown", (e) => {
+    const items = !els.searchDropdown.hidden ? Array.from(els.searchDropdown.querySelectorAll(".search-item")) : [];
+    if (e.key === "ArrowDown" && items.length > 0) {
+      e.preventDefault();
+      globalState.searchActiveIdx = (globalState.searchActiveIdx + 1) % items.length;
+      items.forEach((it, idx) => it.classList.toggle("is-selected", idx === globalState.searchActiveIdx));
+      items[globalState.searchActiveIdx].scrollIntoView({ block: "nearest" });
+      return;
+    }
+    if (e.key === "ArrowUp" && items.length > 0) {
+      e.preventDefault();
+      globalState.searchActiveIdx = globalState.searchActiveIdx <= 0 ? items.length - 1 : globalState.searchActiveIdx - 1;
+      items.forEach((it, idx) => it.classList.toggle("is-selected", idx === globalState.searchActiveIdx));
+      items[globalState.searchActiveIdx].scrollIntoView({ block: "nearest" });
+      return;
+    }
     if (e.key === "Enter") {
       e.preventDefault();
+      if (globalState.searchActiveIdx >= 0 && items[globalState.searchActiveIdx]) {
+        if (Store.addRecentSearch) Store.addRecentSearch(els.searchInput.value);
+        navigateToMovie(items[globalState.searchActiveIdx].dataset.movieId);
+        return;
+      }
       if (Store.addRecentSearch) Store.addRecentSearch(els.searchInput.value);
       scheduleGlobalSearch(els.searchInput.value, true);
       els.searchDropdown.hidden = true;
@@ -3541,6 +3623,7 @@
       }
     } else if (e.key === "Escape") {
       els.searchDropdown.hidden = true;
+      globalState.searchActiveIdx = -1;
     }
   });
 
@@ -3681,6 +3764,14 @@
   if (els.footerAdminBtn) {
     els.footerAdminBtn.addEventListener("click", navigateToAdmin);
   }
+
+  // --- Sticky Header Scroll-Snap (flush to top edge with sharp corners on scroll) ---
+  function syncHeaderScrollState() {
+    if (!els.siteHeader) return;
+    els.siteHeader.classList.toggle("is-scrolled", window.scrollY > 14);
+  }
+  window.addEventListener("scroll", syncHeaderScrollState, { passive: true });
+  syncHeaderScrollState();
 
   // --- Cloud Sync & Boot ---
   applyAtmospherePrefs();
