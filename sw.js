@@ -1,4 +1,4 @@
-const CACHE_NAME = "filmspace-shell-v2";
+const CACHE_NAME = "filmspace-shell-v3";
 const CORE_ASSETS = [
   "./",
   "./index.html",
@@ -6,6 +6,7 @@ const CORE_ASSETS = [
   "./authorization.html",
   "./authorization.css",
   "./manifest.webmanifest",
+  "./favicon.svg",
   "./favicon.ico",
   "./favicon.png",
   "./logo.png",
