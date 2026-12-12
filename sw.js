@@ -1,4 +1,4 @@
-const CACHE_NAME = "filmspace-shell-v3";
+const CACHE_NAME = "filmspace-shell-v4";
 const CORE_ASSETS = [
   "./",
   "./index.html",
@@ -14,6 +14,7 @@ const CORE_ASSETS = [
   "./icons/icon-512.png",
   "./js/supabase-config.js",
   "./js/movies.js",
+  "./js/trivia.js",
   "./js/storage.js",
   "./js/i18n.js",
   "./js/app.js",

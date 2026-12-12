@@ -9,7 +9,9 @@
     COMMENTS: "filmspace_comments_v1",
     COMMENT_LIKES: "filmspace_comment_likes_v1",
     CUSTOM_MOVIES: "filmspace_custom_movies_v1",
-    TMDB_KEY: "filmspace_tmdb_key_v1"
+    TMDB_KEY: "filmspace_tmdb_key_v1",
+    RECENT_SEARCHES: "filmspace_recent_searches_v1",
+    PREFS: "filmspace_prefs_v1"
   };
 
   function readJSON(key, fallback) {
@@ -122,6 +124,7 @@
       author: row.author,
       avatar: row.avatar_url || "",
       text: row.body,
+      isSpoiler: Boolean(row.is_spoiler),
       date: row.created_at,
       likes: Number(row.likes_count) || 0,
       isOwn: Boolean(currentUserId && row.user_id === currentUserId)
@@ -229,7 +232,7 @@
         sb.from("comment_likes").select("comment_id").eq("user_id", user.id),
         sb
           .from("comments")
-          .select("id, movie_id, user_id, author, avatar_url, body, likes_count, created_at")
+          .select("id, movie_id, user_id, author, avatar_url, body, is_spoiler, likes_count, created_at")
           .eq("user_id", user.id)
           .order("created_at", { ascending: false })
       ]);
@@ -671,7 +674,7 @@
       try {
         const { data, error } = await sb
           .from("comments")
-          .select("id, movie_id, user_id, author, avatar_url, body, likes_count, created_at")
+          .select("id, movie_id, user_id, author, avatar_url, body, is_spoiler, likes_count, created_at")
           .eq("movie_id", movieId)
           .order("created_at", { ascending: false });
 
@@ -703,7 +706,7 @@
       return result;
     },
 
-    async addComment(movieId, { author, email, text, avatar = "" }) {
+    async addComment(movieId, { author, email, text, avatar = "", isSpoiler = false }) {
       const sb = getClient();
       const user = this.getCurrentUser();
       const cleanAuthor = author.trim();
@@ -716,12 +719,13 @@
             user_id: user && user.id ? user.id : null,
             author: cleanAuthor,
             avatar_url: avatar || "",
-            body: cleanText
+            body: cleanText,
+            is_spoiler: Boolean(isSpoiler)
           };
           const { data, error } = await sb
             .from("comments")
             .insert(payload)
-            .select("id, movie_id, user_id, author, avatar_url, body, likes_count, created_at")
+            .select("id, movie_id, user_id, author, avatar_url, body, is_spoiler, likes_count, created_at")
             .single();
 
           if (!error && data) {
@@ -748,6 +752,7 @@
         email: (email || "").trim(),
         text: cleanText,
         avatar: avatar || "",
+        isSpoiler: Boolean(isSpoiler),
         date: new Date().toISOString(),
         likes: 0,
         isOwn: true
@@ -907,6 +912,32 @@
       } catch {
         // ignore
       }
+    },
+
+    // --- Recent Searches ---
+    getRecentSearches() {
+      return readJSON(KEYS.RECENT_SEARCHES, []);
+    },
+    addRecentSearch(query) {
+      const clean = String(query || "").trim();
+      if (clean.length < 2) return;
+      const list = this.getRecentSearches().filter((q) => q.toLowerCase() !== clean.toLowerCase());
+      list.unshift(clean);
+      writeJSON(KEYS.RECENT_SEARCHES, list.slice(0, 6));
+    },
+    clearRecentSearches() {
+      writeJSON(KEYS.RECENT_SEARCHES, []);
+    },
+
+    // --- Visual Preferences (Neon Accent & Star Animation) ---
+    getPreferences() {
+      const def = { accent: "cyan", stars: true };
+      return { ...def, ...readJSON(KEYS.PREFS, {}) };
+    },
+    setPreferences(partial) {
+      const next = { ...this.getPreferences(), ...partial };
+      writeJSON(KEYS.PREFS, next);
+      return next;
     }
   };
 })();

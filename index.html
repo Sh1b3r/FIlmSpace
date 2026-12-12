@@ -90,6 +90,9 @@
         <div id="hero-section" class="hero-card"></div>
       </div>
 
+      <!-- Continue Watching Strip -->
+      <section id="continue-section" class="continue-section" aria-label="Продовжити перегляд" hidden></section>
+
       <!-- Themed Collections Strip -->
       <section id="collections-section" class="collections-section" aria-label="Тематичні підбірки"></section>
 
@@ -238,12 +241,30 @@
     </div>
   </div>
 
+  <!-- Poster Fullscreen Lightbox Modal -->
+  <div id="poster-lightbox" class="fs-modal" role="dialog" aria-modal="true" aria-labelledby="lightbox-title" hidden>
+    <div class="fs-modal-backdrop" data-close-modal="lightbox"></div>
+    <div class="fs-modal-dialog lightbox-dialog">
+      <div class="fs-modal-head">
+        <div>
+          <h2 id="lightbox-title"></h2>
+          <p id="lightbox-sub" class="fs-modal-sub"></p>
+        </div>
+        <button type="button" class="icon-circle-btn" data-close-modal="lightbox" aria-label="Закрити">&times;</button>
+      </div>
+      <div class="lightbox-img-wrap">
+        <img id="lightbox-img" alt="">
+      </div>
+    </div>
+  </div>
+
   <!-- Toast notifications -->
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="js/supabase-config.js"></script>
   <script src="js/movies.js"></script>
+  <script src="js/trivia.js"></script>
   <script src="js/storage.js"></script>
   <script src="js/i18n.js"></script>
   <script src="js/app.js"></script>

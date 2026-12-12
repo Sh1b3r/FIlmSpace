@@ -10,6 +10,7 @@
     tab: "catalog", // catalog | series | top | new | watchlist | history
     profileTab: "watched", // watched | ratings | comments
     adminTab: "manual", // manual | tmdb
+    commentSort: "newest", // newest | popular
     genre: "Усі", // canonical UK key
     quality: "all",
     yearRange: "all",
@@ -45,6 +46,7 @@
     heroStage: document.getElementById("hero-stage"),
     heroSection: document.getElementById("hero-section"),
     hyperspaceCanvas: document.getElementById("hyperspace-canvas"),
+    continueSection: document.getElementById("continue-section"),
     collectionsSection: document.getElementById("collections-section"),
     catalogTitle: document.getElementById("catalog-title"),
     catalogSubtitle: document.getElementById("catalog-subtitle"),
@@ -85,8 +87,37 @@
     rouletteBody: document.getElementById("roulette-body"),
     rouletteSpinAgain: document.getElementById("roulette-spin-again"),
     rouletteGoBtn: document.getElementById("roulette-go-btn"),
+    posterLightbox: document.getElementById("poster-lightbox"),
+    lightboxTitle: document.getElementById("lightbox-title"),
+    lightboxSub: document.getElementById("lightbox-sub"),
+    lightboxImg: document.getElementById("lightbox-img"),
     toastContainer: document.getElementById("toast-container")
   };
+
+  function applyAtmospherePrefs() {
+    if (!Store.getPreferences) return;
+    const prefs = Store.getPreferences();
+    if (prefs.accent && prefs.accent !== "cyan") {
+      document.body.dataset.accent = prefs.accent;
+    } else {
+      delete document.body.dataset.accent;
+    }
+    document.body.classList.toggle("no-stars", prefs.stars === false);
+  }
+
+  function openPosterLightbox(movie) {
+    if (!movie || !els.posterLightbox) return;
+    els.lightboxTitle.textContent = movie.title;
+    els.lightboxSub.textContent = `${movie.originalTitle} • ${movie.year} • ${movie.quality}`;
+    els.lightboxImg.src = movie.poster;
+    els.lightboxImg.alt = movie.title;
+    els.posterLightbox.hidden = false;
+  }
+
+  function closePosterLightbox() {
+    if (!els.posterLightbox) return;
+    els.posterLightbox.hidden = true;
+  }
 
   // --- Utilities ---
   function escapeHtml(str) {
@@ -1015,6 +1046,93 @@
     startHeroAutoplay();
   }
 
+  // --- Continue Watching Strip ---
+  function renderContinueWatching() {
+    if (!els.continueSection) return;
+    const show = state.tab === "catalog" && !hasActiveFilters();
+    if (!show) {
+      els.continueSection.hidden = true;
+      return;
+    }
+
+    const progMap = Store.getAllSeriesProgress ? Store.getAllSeriesProgress() : {};
+    const history = Store.getHistory ? Store.getHistory() : [];
+    const watchedIds = new Set(Store.getWatched ? Store.getWatched() : []);
+    const items = [];
+    const seen = new Set();
+
+    // 1) Series with episode progress first
+    Object.entries(progMap).forEach(([id, prog]) => {
+      const raw = getRawMovieById(id);
+      if (!raw || !isSeries(raw)) return;
+      const totalEps = raw.seasons.reduce((acc, s) => acc + s.episodes.length, 0) || 1;
+      const doneEps = Math.max(1, (prog.watchedEps && prog.watchedEps.length) || 1);
+      const pct = Math.min(100, Math.round((doneEps / totalEps) * 100));
+      seen.add(id);
+      items.push({
+        movie: I18n.localizeMovie(raw),
+        meta: t("continueEpisodeMeta", { s: prog.season || 1, e: prog.episode || 1, p: pct }),
+        pct
+      });
+    });
+
+    // 2) Recently opened unwatched movies
+    history.forEach((h) => {
+      if (seen.has(h.id) || watchedIds.has(h.id)) return;
+      const raw = getRawMovieById(h.id);
+      if (!raw) return;
+      seen.add(h.id);
+      items.push({
+        movie: I18n.localizeMovie(raw),
+        meta: t("continueMovieMeta"),
+        pct: 28
+      });
+    });
+
+    if (items.length === 0) {
+      els.continueSection.hidden = true;
+      return;
+    }
+
+    els.continueSection.hidden = false;
+    els.continueSection.innerHTML = `
+      <div class="collections-header">
+        <h2>▶ ${escapeHtml(t("continueWatchingTitle"))}</h2>
+      </div>
+      <div class="continue-strip" id="continue-strip">
+        ${items
+          .slice(0, 8)
+          .map(
+            ({ movie, meta, pct }) => `
+          <button type="button" class="continue-card" data-continue-id="${escapeHtml(movie.id)}">
+            <img src="${escapeHtml(movie.poster)}" alt="${escapeHtml(movie.title)}" loading="lazy">
+            <div class="continue-card-info">
+              <div class="continue-card-title">${escapeHtml(movie.title)}</div>
+              <div class="continue-card-meta">${escapeHtml(meta)}</div>
+              <div class="continue-progress-bar">
+                <div class="continue-progress-fill" style="width: ${pct}%"></div>
+              </div>
+            </div>
+          </button>
+        `
+          )
+          .join("")}
+      </div>
+    `;
+
+    const strip = document.getElementById("continue-strip");
+    const dragCtl = attachDragScroll(strip);
+    strip.querySelectorAll(".continue-card").forEach((card) => {
+      card.addEventListener("click", (e) => {
+        if (dragCtl.wasDragged()) {
+          e.preventDefault();
+          return;
+        }
+        navigateToMovie(card.dataset.continueId, true);
+      });
+    });
+  }
+
   // --- Themed Collections Strip ---
   function renderCollections() {
     const show = state.tab === "catalog" && !state.search.trim() && !state.personFilter;
@@ -1476,7 +1594,14 @@
     const userRating = Store.getUserRating(movie.id);
     const { score, votes } = getEffectiveRating(movie);
     const currentUser = Store.getCurrentUser();
-    const comments = Store.getCommentsForMovie(movie);
+    const rawComments = Store.getCommentsForMovie(movie);
+    const comments = [...rawComments].sort((a, b) => {
+      if (state.commentSort === "popular") {
+        return (Number(b.likes) || 0) - (Number(a.likes) || 0) || new Date(b.date) - new Date(a.date);
+      }
+      return new Date(b.date) - new Date(a.date);
+    });
+    const triviaFacts = window.FilmSpaceTrivia ? window.FilmSpaceTrivia.getForMovie(movie.id, I18n.getLang()) : [];
     const likedMap = Store.getLikedComments();
     const seriesMode = isSeries(movie);
 
@@ -1519,8 +1644,9 @@
 
       <div class="detail-hero">
         <div class="detail-poster-col">
-          <div class="preview-poster">
+          <div class="preview-poster is-zoomable" id="detail-poster-zoom" role="button" tabindex="0" aria-label="${escapeHtml(t("zoomPosterHint"))}">
             <img src="${escapeHtml(movie.poster)}" alt="${escapeHtml(movie.title)}">
+            <span class="poster-zoom-badge">${escapeHtml(t("zoomPosterHint"))}</span>
           </div>
 
           <div class="rating-box">
@@ -1621,6 +1747,20 @@
           </div>
         </div>
       </div>
+
+      <!-- Behind-the-Scenes Trivia -->
+      ${
+        triviaFacts.length
+          ? `
+        <section class="trivia-section" aria-label="${escapeHtml(t("triviaTitle"))}">
+          <h2>${escapeHtml(t("triviaTitle"))}</h2>
+          <ul class="trivia-list">
+            ${triviaFacts.map((fact) => `<li class="trivia-item">${escapeHtml(fact)}</li>`).join("")}
+          </ul>
+        </section>
+      `
+          : ""
+      }
 
       <!-- Player Section -->
       <section class="player-section ${state.cinemaMode ? "is-cinema" : ""}" id="player-section">
@@ -1737,6 +1877,10 @@
       <section class="comment-section">
         <div class="comments-header">
           <h2>${escapeHtml(t("commentsTitle"))} <span class="comments-count-pill">${comments.length}</span></h2>
+          <div class="comments-sort-tabs" role="tablist">
+            <button type="button" class="chip ${state.commentSort === "newest" ? "is-active" : ""}" data-comment-sort="newest">${escapeHtml(t("commentSortNewest"))}</button>
+            <button type="button" class="chip ${state.commentSort === "popular" ? "is-active" : ""}" data-comment-sort="popular">${escapeHtml(t("commentSortPopular"))}</button>
+          </div>
         </div>
 
         <div class="comment-form-wrap">
@@ -1772,6 +1916,10 @@
               <textarea id="comment-text" name="comment" rows="2" required placeholder=" "></textarea>
               <label for="comment-text">${escapeHtml(t("commentPlaceholder"))}</label>
             </div>
+            <label class="spoiler-check-row">
+              <input type="checkbox" id="comment-spoiler">
+              <span>${escapeHtml(t("spoilerCheckbox"))}</span>
+            </label>
             <button type="submit" class="submit-btn">${escapeHtml(t("addCommentBtn"))}</button>
           </form>
         </div>
@@ -1784,6 +1932,12 @@
                   .map((c) => {
                     const isLiked = !!likedMap[c.id];
                     const likesCount = Number(c.likes) || 0;
+                    const textBlock = c.isSpoiler
+                      ? `<div class="comment-spoiler-wrap is-hidden" data-spoiler-toggle role="button" tabindex="0">
+                           <p class="comment-text">${escapeHtml(c.text)}</p>
+                           <div class="comment-spoiler-mask">${escapeHtml(t("spoilerWarning"))}</div>
+                         </div>`
+                      : `<p class="comment-text">${escapeHtml(c.text)}</p>`;
                     return `
               <article class="comment-item">
                 <div class="comment-item-avatar" aria-hidden="true">${renderAvatarInner(c.author, c.avatar || "")}</div>
@@ -1792,7 +1946,7 @@
                     <span class="comment-author">${escapeHtml(c.author)}</span>
                     <span class="comment-date">${escapeHtml(formatDate(c.date))}</span>
                   </div>
-                  <p class="comment-text">${escapeHtml(c.text)}</p>
+                  ${textBlock}
                   <div class="comment-actions">
                     <button type="button" class="comment-action-btn ${isLiked ? "is-liked" : ""}" data-like-id="${escapeHtml(c.id)}">
                       👍 ${likesCount}
@@ -1815,6 +1969,24 @@
 
     // Detail events
     document.getElementById("detail-back-btn").addEventListener("click", () => navigateToTab(state.tab));
+
+    const posterZoomEl = document.getElementById("detail-poster-zoom");
+    if (posterZoomEl) {
+      posterZoomEl.addEventListener("click", () => openPosterLightbox(movie));
+      posterZoomEl.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          openPosterLightbox(movie);
+        }
+      });
+    }
+
+    els.detailView.querySelectorAll("[data-comment-sort]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.commentSort = btn.dataset.commentSort;
+        renderDetailView(movie.id);
+      });
+    });
 
     document.getElementById("detail-watch-btn").addEventListener("click", () => {
       if (seriesMode) {
@@ -1972,14 +2144,20 @@
         return;
       }
 
+      const isSpoiler = Boolean(document.getElementById("comment-spoiler") && document.getElementById("comment-spoiler").checked);
       const submitBtn = e.target.querySelector(".submit-btn");
       if (submitBtn) submitBtn.disabled = true;
-      await Store.addComment(movie.id, { author, email, text, avatar: Store.getAvatar() });
+      await Store.addComment(movie.id, { author, email, text, avatar: Store.getAvatar(), isSpoiler });
       renderDetailView(movie.id);
       showToast(t("toastCommentAdded"));
     });
 
     document.getElementById("comments-list").addEventListener("click", async (e) => {
+      const spoilerEl = e.target.closest("[data-spoiler-toggle]");
+      if (spoilerEl) {
+        spoilerEl.classList.toggle("is-hidden");
+        return;
+      }
       const likeBtn = e.target.closest("[data-like-id]");
       if (likeBtn) {
         await Store.toggleCommentLike(movie.id, likeBtn.dataset.likeId);
@@ -2059,9 +2237,39 @@
     };
   }
 
+  function computeAchievements() {
+    const watchedIds = Store.getWatched();
+    const watchlistIds = Store.getWatchlist();
+    const ratingsCount = Object.keys(Store.getUserRatings()).length;
+    const commentsCount = Store.getAllUserComments().length;
+    const seriesProgMap = Store.getAllSeriesProgress();
+
+    let sciFiWatched = 0;
+    watchedIds.forEach((id) => {
+      const m = getRawMovieById(id);
+      if (m && m.genres.includes("Фантастика")) sciFiWatched++;
+    });
+
+    let totalEpisodesWatched = 0;
+    Object.values(seriesProgMap).forEach((p) => {
+      if (p && Array.isArray(p.watchedEps)) totalEpisodesWatched += p.watchedEps.length;
+    });
+
+    return [
+      { icon: "🎬", title: t("achFirstWatchTitle"), desc: t("achFirstWatchDesc"), cur: watchedIds.length, target: 1 },
+      { icon: "🚀", title: t("achSciFiTitle"), desc: t("achSciFiDesc"), cur: sciFiWatched, target: 3 },
+      { icon: "⭐", title: t("achCriticTitle"), desc: t("achCriticDesc"), cur: ratingsCount, target: 5 },
+      { icon: "📺", title: t("achBingeTitle"), desc: t("achBingeDesc"), cur: totalEpisodesWatched, target: 5 },
+      { icon: "💬", title: t("achVoiceTitle"), desc: t("achVoiceDesc"), cur: commentsCount, target: 1 },
+      { icon: "🌌", title: t("achCollectorTitle"), desc: t("achCollectorDesc"), cur: watchlistIds.length, target: 5 }
+    ];
+  }
+
   function renderProfileView() {
     const user = Store.getCurrentUser();
     const stats = computeProfileStats();
+    const achievements = computeAchievements();
+    const prefs = Store.getPreferences ? Store.getPreferences() : { accent: "cyan", stars: true };
     const watchedMovies = Store.getWatched().map((id) => getRawMovieById(id)).filter(Boolean);
     const ratingsEntries = Object.entries(Store.getUserRatings())
       .map(([id, score]) => ({ movie: getMovieById(id), score }))
@@ -2121,6 +2329,57 @@
         </div>
       </div>
 
+      <!-- Cinema Achievements -->
+      <section class="profile-section-card">
+        <h2>${escapeHtml(t("achievementsTitle"))}</h2>
+        <div class="achievements-grid">
+          ${achievements
+            .map((a) => {
+              const unlocked = a.cur >= a.target;
+              const shownCur = Math.min(a.cur, a.target);
+              return `
+                <div class="achievement-card ${unlocked ? "is-unlocked" : ""}">
+                  <span class="achievement-icon" aria-hidden="true">${a.icon}</span>
+                  <div>
+                    <div class="achievement-title">${escapeHtml(a.title)}</div>
+                    <div class="achievement-desc">${escapeHtml(a.desc)}</div>
+                    <div class="achievement-prog">${unlocked ? "✓ Відкрито" : `${shownCur} / ${a.target}`}</div>
+                  </div>
+                </div>
+              `;
+            })
+            .join("")}
+        </div>
+      </section>
+
+      <!-- Atmosphere & Neon Accent Settings -->
+      <section class="profile-section-card">
+        <h2>${escapeHtml(t("atmosphereTitle"))}</h2>
+        <div class="atmosphere-controls">
+          <div class="accent-swatches" role="group" aria-label="${escapeHtml(t("accentLabel"))}">
+            ${[
+              { id: "cyan", name: "Космос Cyan", color: "#0de4ee" },
+              { id: "gold", name: "Арракіс Gold", color: "#ffd166" },
+              { id: "rose", name: "Кіберпанк Neon", color: "#ff63b6" },
+              { id: "emerald", name: "Матриця Emerald", color: "#2ce59b" }
+            ]
+              .map(
+                (sw) => `
+              <button type="button" class="accent-swatch ${prefs.accent === sw.id ? "is-active" : ""}" data-accent-pick="${sw.id}">
+                <span class="swatch-dot" style="background: ${sw.color}"></span>
+                <span>${sw.name}</span>
+              </button>
+            `
+              )
+              .join("")}
+          </div>
+          <label class="switch-row">
+            <input type="checkbox" id="stars-toggle" ${prefs.stars !== false ? "checked" : ""}>
+            <span>${escapeHtml(t("starsToggleLabel"))}</span>
+          </label>
+        </div>
+      </section>
+
       <div class="profile-tabs" role="tablist">
         <button type="button" class="chip ${state.profileTab === "watched" ? "is-active" : ""}" data-profile-tab="watched">
           ${escapeHtml(t("profileTabWatched", { n: watchedMovies.length }))}
@@ -2157,6 +2416,22 @@
     } else {
       avatarBtn.addEventListener("click", () => {
         window.location.href = "authorization.html";
+      });
+    }
+
+    els.profileView.querySelectorAll("[data-accent-pick]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        Store.setPreferences({ accent: btn.dataset.accentPick });
+        applyAtmospherePrefs();
+        renderProfileView();
+      });
+    });
+
+    const starsToggle = document.getElementById("stars-toggle");
+    if (starsToggle) {
+      starsToggle.addEventListener("change", () => {
+        Store.setPreferences({ stars: starsToggle.checked });
+        applyAtmospherePrefs();
       });
     }
 
@@ -2236,14 +2511,79 @@
     els.cinemaBackdrop.hidden = true;
   }
 
-  // --- Instant Live Search Dropdown ---
-  function renderSearchDropdown() {
+  // --- Instant Live Search Dropdown (with Recent Searches & Trending Pills) ---
+  function renderSearchDropdown(forceOpenWhenEmpty = false) {
     const raw = els.searchInput.value;
     const q = raw.trim().toLowerCase();
     els.searchClear.hidden = raw.length === 0;
 
     if (!q) {
-      els.searchDropdown.hidden = true;
+      if (!forceOpenWhenEmpty) {
+        els.searchDropdown.hidden = true;
+        return;
+      }
+      const recents = Store.getRecentSearches ? Store.getRecentSearches() : [];
+      const popular = ["Інтерстеллар", "Breaking Bad", "Лего", "Декстер", "Крістофер Нолан"];
+      els.searchDropdown.innerHTML = `
+        ${
+          recents.length
+            ? `
+          <div class="search-panel-section">
+            <div class="search-panel-head">
+              <span>${escapeHtml(t("recentSearchesTitle"))}</span>
+              <button type="button" class="search-clear-hist" id="clear-recent-searches">${escapeHtml(t("clearBtn"))}</button>
+            </div>
+            <div class="search-pills">
+              ${recents.map((item) => `<button type="button" class="search-pill" data-quick-search="${escapeHtml(item)}">⏱ ${escapeHtml(item)}</button>`).join("")}
+            </div>
+          </div>
+        `
+            : ""
+        }
+        <div class="search-panel-section">
+          <div class="search-panel-head">
+            <span>${escapeHtml(t("popularSearchesTitle"))}</span>
+            <span>Ctrl + K</span>
+          </div>
+          <div class="search-pills">
+            ${popular.map((item) => `<button type="button" class="search-pill" data-quick-search="${escapeHtml(item)}">🔥 ${escapeHtml(item)}</button>`).join("")}
+          </div>
+        </div>
+      `;
+
+      const clearBtn = document.getElementById("clear-recent-searches");
+      if (clearBtn) {
+        clearBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          Store.clearRecentSearches();
+          renderSearchDropdown(true);
+        });
+      }
+
+      els.searchDropdown.querySelectorAll("[data-quick-search]").forEach((pill) => {
+        pill.addEventListener("click", () => {
+          const val = pill.dataset.quickSearch;
+          els.searchInput.value = val;
+          state.search = val;
+          Store.addRecentSearch(val);
+          renderSearchDropdown(false);
+          if (state.view !== "catalog") {
+            state.view = "catalog";
+            state.tab = "catalog";
+            state.activeMovieId = null;
+            window.location.hash = "#catalog";
+            render();
+          } else {
+            renderGreeting();
+            renderHero();
+            renderContinueWatching();
+            renderCollections();
+            renderCatalogGrid();
+          }
+        });
+      });
+
+      els.searchDropdown.hidden = false;
       return;
     }
 
@@ -2268,7 +2608,10 @@
         .join("");
 
       els.searchDropdown.querySelectorAll(".search-item").forEach((item) => {
-        item.addEventListener("click", () => navigateToMovie(item.dataset.movieId));
+        item.addEventListener("click", () => {
+          if (Store.addRecentSearch) Store.addRecentSearch(els.searchInput.value);
+          navigateToMovie(item.dataset.movieId);
+        });
       });
     }
 
@@ -2667,6 +3010,7 @@
     } else {
       renderGreeting();
       renderHero();
+      renderContinueWatching();
       renderCollections();
       renderCatalogGrid();
     }
@@ -2744,6 +3088,15 @@
   document.querySelectorAll("[data-close-modal='roulette']").forEach((el) => {
     el.addEventListener("click", closeRouletteModal);
   });
+  document.querySelectorAll("[data-close-modal='lightbox']").forEach((el) => {
+    el.addEventListener("click", closePosterLightbox);
+  });
+
+  els.searchInput.addEventListener("focus", () => {
+    if (!els.searchInput.value.trim()) {
+      renderSearchDropdown(true);
+    }
+  });
 
   els.clearHistoryBtn.addEventListener("click", () => {
     Store.clearHistory();
@@ -2770,6 +3123,7 @@
   els.searchInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
       e.preventDefault();
+      if (Store.addRecentSearch) Store.addRecentSearch(els.searchInput.value);
       els.searchDropdown.hidden = true;
       if (state.view !== "catalog") {
         state.view = "catalog";
@@ -2794,6 +3148,7 @@
     } else {
       renderGreeting();
       renderHero();
+      renderContinueWatching();
       renderCollections();
       renderCatalogGrid();
     }
@@ -2829,9 +3184,26 @@
   });
 
   document.addEventListener("keydown", (e) => {
+    const isTyping =
+      document.activeElement &&
+      ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
+
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      els.searchInput.focus();
+      renderSearchDropdown(true);
+      return;
+    }
+    if (e.key === "/" && !isTyping) {
+      e.preventDefault();
+      els.searchInput.focus();
+      renderSearchDropdown(true);
+      return;
+    }
     if (e.key === "Escape") {
       if (!els.trailerModal.hidden) closeTrailerModal();
       if (!els.rouletteModal.hidden) closeRouletteModal();
+      if (els.posterLightbox && !els.posterLightbox.hidden) closePosterLightbox();
       if (state.cinemaMode) {
         exitCinemaMode();
         if (state.view === "detail" && state.activeMovieId) renderDetailView(state.activeMovieId);
@@ -2903,6 +3275,7 @@
   }
 
   // --- Cloud Sync & Boot ---
+  applyAtmospherePrefs();
   if (Store.onSync) {
     Store.onSync(() => {
       heroBuilt = false;
