@@ -149,7 +149,7 @@
   });
 
   // Login submit
-  loginForm.addEventListener("submit", (e) => {
+  loginForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     clearMessage();
     const email = document.getElementById("login-email").value.trim();
@@ -160,7 +160,15 @@
       return;
     }
 
-    const res = Store.loginUser({ email, password });
+    const submitBtn = loginForm.querySelector(".submit-btn");
+    const origText = submitBtn.textContent;
+    submitBtn.disabled = true;
+    submitBtn.textContent = "...";
+
+    const res = await Store.loginUser({ email, password });
+    submitBtn.disabled = false;
+    submitBtn.textContent = origText;
+
     if (!res.ok) {
       showMessage(res.error, "error");
       return;
@@ -173,7 +181,7 @@
   });
 
   // Register submit
-  registerForm.addEventListener("submit", (e) => {
+  registerForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     clearMessage();
     const username = document.getElementById("reg-username").value.trim();
@@ -203,10 +211,25 @@
       return;
     }
 
+    const submitBtn = registerForm.querySelector(".submit-btn");
+    const origText = submitBtn.textContent;
+    submitBtn.disabled = true;
+    submitBtn.textContent = "...";
+
     const birthDate = `${birthYear.value}-${String(document.getElementById("birth-month").value).padStart(2, "0")}-${String(birthDay.value).padStart(2, "0")}`;
-    const res = Store.registerUser({ username, email, password, birthDate, avatar: selectedAvatarData });
+    const res = await Store.registerUser({ username, email, password, birthDate, avatar: selectedAvatarData });
+    submitBtn.disabled = false;
+    submitBtn.textContent = origText;
+
     if (!res.ok) {
       showMessage(res.error, "error");
+      return;
+    }
+
+    if (res.needsEmailConfirm) {
+      showMessage(`Акаунт «${res.user.username}» створено! Перевірте вашу пошту для підтвердження, а потім увійдіть.`, "success");
+      setMode("login");
+      document.getElementById("login-email").value = email;
       return;
     }
 

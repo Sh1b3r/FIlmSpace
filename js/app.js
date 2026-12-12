@@ -141,6 +141,12 @@
   }
 
   function getEffectiveRating(movie) {
+    const community = Store.getCommunityRatingStats ? Store.getCommunityRatingStats(movie.id) : { sum: 0, count: 0 };
+    if (community.count > 0) {
+      const totalVotes = movie.votes + community.count;
+      const avg = (movie.rating * movie.votes + community.sum) / totalVotes;
+      return { score: avg.toFixed(1), votes: totalVotes };
+    }
     const userRating = Store.getUserRating(movie.id);
     if (!userRating) return { score: movie.rating.toFixed(1), votes: movie.votes };
     const totalVotes = movie.votes + 1;
@@ -332,7 +338,7 @@
       pillBtn.setAttribute("aria-expanded", String(willOpen));
     });
 
-    menu.addEventListener("click", (e) => {
+    menu.addEventListener("click", async (e) => {
       const btn = e.target.closest("button[data-user-action]");
       if (!btn) return;
       const action = btn.dataset.userAction;
@@ -342,7 +348,7 @@
       } else if (action === "avatar") {
         triggerAvatarUpload();
       } else if (action === "remove-avatar") {
-        Store.setAvatar("");
+        await Store.setAvatar("");
         renderUserActions();
         if (state.view === "detail" && state.activeMovieId) renderDetailView(state.activeMovieId);
         if (state.view === "profile") renderProfileView();
@@ -352,7 +358,7 @@
       } else if (action === "history") {
         navigateToTab("history");
       } else if (action === "logout") {
-        Store.logout();
+        await Store.logout();
         renderUserActions();
         renderGreeting();
         if (state.view === "detail" && state.activeMovieId) renderDetailView(state.activeMovieId);
@@ -373,6 +379,7 @@
     state.view = "catalog";
     state.tab = tab;
     state.activeMovieId = null;
+    renderDetailView._fetchedFor = null;
     exitCinemaMode();
     window.location.hash = `#${tab}`;
     render();
@@ -1745,7 +1752,7 @@
               : comments
                   .map((c) => {
                     const isLiked = !!likedMap[c.id];
-                    const likesCount = (c.likes || 0) + (isLiked ? 1 : 0);
+                    const likesCount = Number(c.likes) || 0;
                     return `
               <article class="comment-item">
                 <div class="comment-item-avatar" aria-hidden="true">${renderAvatarInner(c.author, c.avatar || "")}</div>
@@ -1919,7 +1926,7 @@
       }
     }
 
-    document.getElementById("comment-form").addEventListener("submit", (e) => {
+    document.getElementById("comment-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const author = document.getElementById("comment-username").value.trim();
       const email = document.getElementById("comment-email").value.trim();
@@ -1934,25 +1941,37 @@
         return;
       }
 
-      Store.addComment(movie.id, { author, email, text, avatar: Store.getAvatar() });
+      const submitBtn = e.target.querySelector(".submit-btn");
+      if (submitBtn) submitBtn.disabled = true;
+      await Store.addComment(movie.id, { author, email, text, avatar: Store.getAvatar() });
       renderDetailView(movie.id);
       showToast(t("toastCommentAdded"));
     });
 
-    document.getElementById("comments-list").addEventListener("click", (e) => {
+    document.getElementById("comments-list").addEventListener("click", async (e) => {
       const likeBtn = e.target.closest("[data-like-id]");
       if (likeBtn) {
-        Store.toggleCommentLike(likeBtn.dataset.likeId);
+        await Store.toggleCommentLike(movie.id, likeBtn.dataset.likeId);
         renderDetailView(movie.id);
         return;
       }
       const delBtn = e.target.closest("[data-delete-id]");
       if (delBtn) {
-        Store.deleteComment(movie.id, delBtn.dataset.deleteId);
+        await Store.deleteComment(movie.id, delBtn.dataset.deleteId);
         renderDetailView(movie.id);
         showToast(t("toastCommentDeleted"));
       }
     });
+
+    // Refresh shared comments from Supabase once per detail visit
+    if (Store.fetchCommentsForMovie && renderDetailView._fetchedFor !== movie.id) {
+      renderDetailView._fetchedFor = movie.id;
+      Store.fetchCommentsForMovie(movie.id).then(() => {
+        if (state.view === "detail" && state.activeMovieId === movie.id) {
+          renderDetailView(movie.id);
+        }
+      });
+    }
   }
 
   // --- Personal Profile View (#profile) ---
@@ -2092,10 +2111,10 @@
     if (user) {
       avatarBtn.addEventListener("click", triggerAvatarUpload);
       document.getElementById("profile-change-avatar-btn").addEventListener("click", triggerAvatarUpload);
-      document.getElementById("profile-name-form").addEventListener("submit", (e) => {
+      document.getElementById("profile-name-form").addEventListener("submit", async (e) => {
         e.preventDefault();
         const val = document.getElementById("profile-name-input").value;
-        const res = Store.updateUsername(val);
+        const res = await Store.updateUsername(val);
         if (!res.ok) {
           showToast(res.error);
           return;
@@ -2426,7 +2445,7 @@
     if (!file) return;
     try {
       const dataUrl = await Store.compressAvatarFile(file);
-      Store.setAvatar(dataUrl);
+      await Store.setAvatar(dataUrl);
       renderUserActions();
       if (state.view === "detail" && state.activeMovieId) renderDetailView(state.activeMovieId);
       if (state.view === "profile") renderProfileView();
@@ -2441,7 +2460,16 @@
 
   window.addEventListener("hashchange", syncFromHash);
 
-  // --- Boot ---
+  // --- Cloud Sync & Boot ---
+  if (Store.onSync) {
+    Store.onSync(() => {
+      heroBuilt = false;
+      render();
+    });
+  }
   els.searchClear.hidden = els.searchInput.value.length === 0;
   syncFromHash();
+  if (Store.initCloud) {
+    Store.initCloud();
+  }
 })();
