@@ -58,7 +58,16 @@
     "Трилер": { uk: "Трилер", ru: "Триллер", en: "Thriller" },
     "Біографія": { uk: "Біографія", ru: "Биография", en: "Biography" },
     "Фентезі": { uk: "Фентезі", ru: "Фэнтези", en: "Fantasy" },
-    "Кримінал": { uk: "Кримінал", ru: "Криминал", en: "Crime" }
+    "Кримінал": { uk: "Кримінал", ru: "Криминал", en: "Crime" },
+    "Жахи": { uk: "Жахи", ru: "Ужасы", en: "Horror" },
+    "Детектив": { uk: "Детектив", ru: "Детектив", en: "Mystery" },
+    "Мелодрама": { uk: "Мелодрама", ru: "Мелодрама", en: "Romance" },
+    "Історія": { uk: "Історія", ru: "История", en: "History" },
+    "Військовий": { uk: "Військовий", ru: "Военный", en: "War" },
+    "Документальний": { uk: "Документальний", ru: "Документальный", en: "Documentary" },
+    "Музика": { uk: "Музика", ru: "Музыка", en: "Music" },
+    "Вестерн": { uk: "Вестерн", ru: "Вестерн", en: "Western" },
+    "Спорт": { uk: "Спорт", ru: "Спорт", en: "Sport" }
   };
 
   const UI = {
@@ -286,7 +295,17 @@
       achVoiceTitle: "Голос глядача",
       achVoiceDesc: "Залишити перший коментар",
       achCollectorTitle: "Колекціонер",
-      achCollectorDesc: "Зберегти 5 тайтлів в обране"
+      achCollectorDesc: "Зберегти 5 тайтлів в обране",
+      globalSearchHeading: "🌐 Глобальна база кіно (IMDb)",
+      globalSearching: "Шукаємо по всій базі кіно...",
+      loadMoreBtn: "⬇ Завантажити ще з бази кіно",
+      loadingMoreBtn: "Завантаження з глобальної бази...",
+      loadingMovieTitle: "Завантажуємо дані з глобальної бази...",
+      loadingMovieSub: "Отримуємо постер, опис, акторів, трейлер та серії",
+      trailerFallbackHint: "Для цього тайтла трейлер можна переглянути прямо на YouTube",
+      openYoutubeTrailerBtn: "▶ Дивитись трейлер на YouTube",
+      awardsFactPrefix: "🏆 Нагороди та номінації: ",
+      globalDbConnected: "🌐 Світова база кіно"
     },
 
     ru: {
@@ -513,7 +532,17 @@
       achVoiceTitle: "Голос зрителя",
       achVoiceDesc: "Оставить первый комментарий",
       achCollectorTitle: "Коллекционер",
-      achCollectorDesc: "Сохранить 5 тайтлов в избранное"
+      achCollectorDesc: "Сохранить 5 тайтлов в избранное",
+      globalSearchHeading: "🌐 Глобальная база кино (IMDb)",
+      globalSearching: "Ищем по всей базе кино...",
+      loadMoreBtn: "⬇ Загрузить ещё из базы кино",
+      loadingMoreBtn: "Загрузка из глобальной базы...",
+      loadingMovieTitle: "Загружаем данные из глобальной базы...",
+      loadingMovieSub: "Получаем постер, описание, актёров, трейлер и серии",
+      trailerFallbackHint: "Для этого тайтла трейлер можно посмотреть прямо на YouTube",
+      openYoutubeTrailerBtn: "▶ Смотреть трейлер на YouTube",
+      awardsFactPrefix: "🏆 Награды и номинации: ",
+      globalDbConnected: "🌐 Мировая база кино"
     },
 
     en: {
@@ -740,7 +769,17 @@
       achVoiceTitle: "Viewer's Voice",
       achVoiceDesc: "Post your first comment",
       achCollectorTitle: "Curator",
-      achCollectorDesc: "Save 5 titles to watchlist"
+      achCollectorDesc: "Save 5 titles to watchlist",
+      globalSearchHeading: "🌐 Global Cinema Database (IMDb)",
+      globalSearching: "Searching the global cinema database...",
+      loadMoreBtn: "⬇ Load more from global catalog",
+      loadingMoreBtn: "Loading from global database...",
+      loadingMovieTitle: "Loading from global database...",
+      loadingMovieSub: "Fetching poster, overview, cast, trailer & episodes",
+      trailerFallbackHint: "You can watch the official trailer for this title directly on YouTube",
+      openYoutubeTrailerBtn: "▶ Watch Trailer on YouTube",
+      awardsFactPrefix: "🏆 Awards & Nominations: ",
+      globalDbConnected: "🌐 Global Cinema DB"
     }
   };
 

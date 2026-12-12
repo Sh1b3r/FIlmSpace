@@ -3,7 +3,25 @@
   const COLLECTIONS = window.FILMSPACE_COLLECTIONS || [];
   const Store = window.FilmSpaceStore;
   const I18n = window.FilmSpaceI18n;
+  const CatalogAPI = window.FilmSpaceCatalogAPI;
   const t = (key, vars) => I18n.t(key, vars);
+
+  const globalState = {
+    feedKey: "",
+    feedItems: [],
+    feedSkip: 0,
+    feedHasMore: true,
+    feedLoading: false,
+    feedSeq: 0,
+    searchQuery: "",
+    searchItems: [],
+    searchLoading: false,
+    searchDebounceTimer: null,
+    searchSeq: 0,
+    personQuery: "",
+    personItems: [],
+    detailSeq: 0
+  };
 
   const state = {
     view: "catalog", // catalog | detail | profile | admin
@@ -62,6 +80,7 @@
     genreChips: document.getElementById("genre-chips"),
     qualityChips: document.getElementById("quality-chips"),
     moviesGrid: document.getElementById("movies-grid"),
+    catalogLoadMore: document.getElementById("catalog-load-more"),
     emptyState: document.getElementById("empty-state"),
     emptyTitle: document.getElementById("empty-title"),
     emptyText: document.getElementById("empty-text"),
@@ -109,7 +128,14 @@
     if (!movie || !els.posterLightbox) return;
     els.lightboxTitle.textContent = movie.title;
     els.lightboxSub.textContent = `${movie.originalTitle} • ${movie.year} • ${movie.quality}`;
-    els.lightboxImg.src = movie.poster;
+    els.lightboxImg.src = movie.posterHd || movie.poster;
+    els.lightboxImg.onerror = () => {
+      if (els.lightboxImg.src !== movie.poster) {
+        els.lightboxImg.src = movie.poster;
+      } else if (CatalogAPI) {
+        els.lightboxImg.src = CatalogAPI.FALLBACK_POSTER;
+      }
+    };
     els.lightboxImg.alt = movie.title;
     els.posterLightbox.hidden = false;
   }
@@ -157,19 +183,60 @@
     }, 2600);
   }
 
-  function getAllMovies() {
+  function getLocalMovies() {
     const custom = Store.getCustomMovies ? Store.getCustomMovies() : [];
     return [...custom, ...MOVIES];
   }
 
+  function normalizeTitleKey(str) {
+    return String(str || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9а-яёіїєґ]+/gi, "")
+      .trim();
+  }
+
+  function findLocalDuplicate(globalItem) {
+    if (!globalItem) return null;
+    const local = getLocalMovies();
+    const gOrig = normalizeTitleKey(globalItem.originalTitle || globalItem.title);
+    return (
+      local.find((m) => {
+        if (m.imdbId && m.imdbId === globalItem.id) return true;
+        const mOrig = normalizeTitleKey(m.originalTitle || m.title);
+        if (!mOrig || mOrig !== gOrig) return false;
+        return Math.abs((m.year || 0) - (globalItem.year || 0)) <= 1;
+      }) || null
+    );
+  }
+
+  function getAllMovies() {
+    const local = getLocalMovies();
+    const cachedGlobal = CatalogAPI ? CatalogAPI.getAllCached() : [];
+    const merged = [...local];
+    const seenIds = new Set(local.map((m) => m.id));
+    cachedGlobal.forEach((g) => {
+      if (!seenIds.has(g.id) && !findLocalDuplicate(g)) {
+        seenIds.add(g.id);
+        merged.push(g);
+      }
+    });
+    return merged;
+  }
+
+  const GLOBAL_EXTRA_GENRES = ["Жахи", "Детектив", "Мелодрама", "Історія", "Військовий", "Документальний"];
+
   function getAllGenres() {
     const set = new Set(["Усі"]);
-    getAllMovies().forEach((m) => m.genres.forEach((g) => set.add(g)));
+    getLocalMovies().forEach((m) => m.genres.forEach((g) => set.add(g)));
+    GLOBAL_EXTRA_GENRES.forEach((g) => set.add(g));
     return Array.from(set);
   }
 
   function getRawMovieById(id) {
-    return getAllMovies().find((m) => m.id === id) || null;
+    const local = getLocalMovies().find((m) => m.id === id);
+    if (local) return local;
+    if (CatalogAPI) return CatalogAPI.getCachedById(id);
+    return null;
   }
 
   function getMovieById(id) {
@@ -177,8 +244,16 @@
     return raw ? I18n.localizeMovie(raw) : null;
   }
 
+  function isSeriesType(movie) {
+    return Boolean(movie && movie.type === "series");
+  }
+
   function isSeries(movie) {
-    return movie && movie.type === "series" && Array.isArray(movie.seasons) && movie.seasons.length > 0;
+    return Boolean(movie && movie.type === "series" && Array.isArray(movie.seasons) && movie.seasons.length > 0);
+  }
+
+  function posterFallbackAttr() {
+    return CatalogAPI ? ` onerror="this.onerror=null;this.src='${CatalogAPI.FALLBACK_POSTER}'"` : "";
   }
 
   function getEffectiveRating(movie) {
@@ -450,17 +525,75 @@
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function navigateToMovie(movieId, scrollToPlayer = false) {
+  async function hydrateGlobalMovie(movieId, preferredType) {
+    if (!CatalogAPI || !CatalogAPI.isGlobalId(movieId)) return;
+    const seq = ++globalState.detailSeq;
+    try {
+      const full = await CatalogAPI.fetchFullMeta(movieId, preferredType);
+      if (!full || state.view !== "detail" || state.activeMovieId !== movieId || seq !== globalState.detailSeq) return;
+      if (isSeries(full)) {
+        const prog = Store.getSeriesProgress(full.id);
+        state.activeSeason = prog.season || 1;
+        state.activeEpisode = prog.episode || 1;
+      }
+      renderDetailView(movieId);
+
+      // Translate title, overview, country & awards in background if UA or RU
+      const lang = I18n.getLang();
+      if (lang !== "en") {
+        await CatalogAPI.translateMovie(full, lang);
+        if (state.view === "detail" && state.activeMovieId === movieId && seq === globalState.detailSeq) {
+          renderDetailView(movieId);
+        }
+      }
+    } catch {
+      // keep whatever summary we already rendered
+    }
+  }
+
+  function renderDetailLoadingSkeleton(movieId) {
+    els.detailView.innerHTML = `
+      <div class="detail-topbar">
+        <button type="button" class="back-btn" id="detail-loading-back">${escapeHtml(t("backToCatalog"))}</button>
+        <div class="breadcrumbs">Film Space / <strong>${escapeHtml(movieId)}</strong></div>
+      </div>
+      <div class="detail-loading-card">
+        <div class="detail-loading-spinner" aria-hidden="true"></div>
+        <h2>${escapeHtml(t("loadingMovieTitle"))}</h2>
+        <p>${escapeHtml(t("loadingMovieSub"))}</p>
+      </div>
+    `;
+    const backBtn = document.getElementById("detail-loading-back");
+    if (backBtn) backBtn.addEventListener("click", () => navigateToTab(state.tab));
+  }
+
+  function navigateToMovie(movieId, scrollToPlayer = false, preferredType = null) {
+    // If clicking a global item that duplicates a curated local title, open the curated one
+    const cachedGlobal = CatalogAPI && CatalogAPI.isGlobalId(movieId) ? CatalogAPI.getCachedById(movieId) : null;
+    if (cachedGlobal) {
+      const localDup = findLocalDuplicate(cachedGlobal);
+      if (localDup) movieId = localDup.id;
+    }
+
     const movie = getMovieById(movieId);
-    if (!movie) return;
+    const isGlobalId = CatalogAPI && CatalogAPI.isGlobalId(movieId);
+    if (!movie && !isGlobalId) return;
+
+    if (movie && movie.isGlobal && CatalogAPI) {
+      CatalogAPI.rememberItem(movie);
+    }
+
     state.view = "detail";
     state.activeMovieId = movieId;
     state.activeSourceIdx = 0;
 
-    if (isSeries(movie)) {
+    if (movie && isSeries(movie)) {
       const prog = Store.getSeriesProgress(movie.id);
       state.activeSeason = prog.season || 1;
       state.activeEpisode = prog.episode || 1;
+    } else {
+      state.activeSeason = 1;
+      state.activeEpisode = 1;
     }
 
     exitCinemaMode();
@@ -468,6 +601,11 @@
     els.searchDropdown.hidden = true;
     window.location.hash = `#movie/${movieId}`;
     render();
+
+    if (isGlobalId) {
+      hydrateGlobalMovie(movieId, preferredType || (movie && movie.type));
+    }
+
     if (scrollToPlayer) {
       setTimeout(() => {
         const player = document.getElementById("player-section");
@@ -519,17 +657,21 @@
     if (hash.startsWith("movie/")) {
       const id = hash.slice("movie/".length);
       const movie = getMovieById(id);
-      if (movie) {
+      const isGlobalId = CatalogAPI && CatalogAPI.isGlobalId(id);
+      if (movie || isGlobalId) {
         state.view = "detail";
         state.activeMovieId = id;
         state.activeSourceIdx = 0;
-        if (isSeries(movie)) {
+        if (movie && isSeries(movie)) {
           const prog = Store.getSeriesProgress(movie.id);
           state.activeSeason = prog.season || 1;
           state.activeEpisode = prog.episode || 1;
         }
         Store.addToHistory(id);
         render();
+        if (isGlobalId) {
+          hydrateGlobalMovie(id, movie && movie.type);
+        }
         return;
       }
     }
@@ -1205,18 +1347,42 @@
   }
 
   // --- Quick Trailer Preview Modal ---
-  function openTrailerModal(movie) {
+  async function openTrailerModal(movie) {
     if (!movie) return;
-    const loc = I18n.localizeMovie(movie);
+    let loc = I18n.localizeMovie(movie);
     trailerMovieId = loc.id;
-    const src = (loc.sources && loc.sources[0]) || null;
+    let src = (loc.sources && loc.sources[0]) || null;
+
     els.trailerModalTitle.textContent = `${loc.title} ${t("trailerModalSuffix")}`;
     els.trailerModalMeta.textContent = `${loc.year} • ★ ${loc.rating.toFixed(1)} • ${loc.genres
       .slice(0, 3)
       .map((g) => I18n.translateGenre(g))
       .join(", ")}`;
-    els.trailerModalIframe.src = src ? `${src.url}?autoplay=1&rel=0` : "";
-    els.trailerModal.hidden = false;
+
+    // If global item hasn't fetched its YouTube trailer yet, fetch full meta first
+    if (loc.isGlobal && CatalogAPI && (!src || !src.url)) {
+      els.trailerModalIframe.src = "";
+      els.trailerModal.hidden = false;
+      try {
+        const full = await CatalogAPI.fetchFullMeta(loc.id, loc.type);
+        if (full && trailerMovieId === loc.id) {
+          loc = full;
+          src = (full.sources && full.sources[0]) || null;
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    if (trailerMovieId !== loc.id) return;
+    if (src && src.url) {
+      els.trailerModalIframe.src = `${src.url}?autoplay=1&rel=0`;
+      els.trailerModal.hidden = false;
+    } else {
+      closeTrailerModal();
+      const q = encodeURIComponent(`${loc.originalTitle || loc.title} ${loc.year} official trailer`);
+      window.open(`https://www.youtube.com/results?search_query=${q}`, "_blank", "noopener");
+    }
   }
 
   function closeTrailerModal() {
@@ -1308,11 +1474,11 @@
 
     card.innerHTML = `
       <div class="movie-poster-box">
-        <img src="${escapeHtml(movie.poster)}" alt="${escapeHtml(movie.title)}" loading="lazy">
+        <img src="${escapeHtml(movie.poster)}" alt="${escapeHtml(movie.title)}" loading="lazy"${posterFallbackAttr()}>
         <div class="poster-badges">
           <div class="poster-badges-left">
             <span class="poster-pill rating">★ ${score}</span>
-            ${isSeries(movie) ? `<span class="poster-pill series-pill">${escapeHtml(t("seriesBadge"))}</span>` : ""}
+            ${isSeriesType(movie) ? `<span class="poster-pill series-pill">${escapeHtml(t("seriesBadge"))}</span>` : ""}
             ${watched ? `<span class="poster-pill watched-pill">${escapeHtml(t("watchedBadge"))}</span>` : ""}
           </div>
           <span class="poster-pill quality">${escapeHtml(movie.quality.replace(" UHD", ""))}</span>
@@ -1449,31 +1615,142 @@
     });
   }
 
-  function getFilteredMovies() {
-    let list = [...getAllMovies()];
+  async function ensureGlobalFeed(loadMore = false) {
+    if (!CatalogAPI) return;
+    if (!["catalog", "series", "top", "new"].includes(state.tab)) return;
+    if (state.collectionId || state.search.trim() || state.personFilter) return;
 
-    if (state.tab === "series") {
-      list = list.filter((m) => isSeries(m));
-    } else if (state.tab === "top") {
-      list = list.filter((m) => m.rating >= 8.0);
-    } else if (state.tab === "new") {
-      list = list.filter((m) => m.isNew || m.year >= 2021);
-    } else if (state.tab === "watchlist") {
+    const key = `${state.tab}|${state.genre}|${state.yearRange}`;
+    if (globalState.feedKey !== key) {
+      globalState.feedKey = key;
+      globalState.feedItems = [];
+      globalState.feedSkip = 0;
+      globalState.feedHasMore = true;
+      globalState.feedLoading = false;
+    }
+
+    if (!loadMore && globalState.feedItems.length > 0) return;
+    if (globalState.feedLoading || !globalState.feedHasMore) return;
+
+    const seq = ++globalState.feedSeq;
+    globalState.feedLoading = true;
+    renderLoadMoreButton();
+
+    try {
+      const res = await CatalogAPI.fetchFeed({
+        tab: state.tab,
+        genreUk: state.genre,
+        yearRange: state.yearRange,
+        skip: globalState.feedSkip
+      });
+      if (seq !== globalState.feedSeq || globalState.feedKey !== key) return;
+
+      const existingIds = new Set(globalState.feedItems.map((m) => m.id));
+      const fresh = (res.items || []).filter((item) => !existingIds.has(item.id) && !findLocalDuplicate(item));
+      globalState.feedItems = [...globalState.feedItems, ...fresh];
+      globalState.feedSkip += 50;
+      globalState.feedHasMore = Boolean(res.hasMore && fresh.length > 0);
+    } catch {
+      globalState.feedHasMore = false;
+    } finally {
+      if (seq === globalState.feedSeq) {
+        globalState.feedLoading = false;
+        if (state.view === "catalog") {
+          renderCatalogGrid(true);
+        }
+      }
+    }
+  }
+
+  function scheduleGlobalSearch(rawQuery, immediate = false) {
+    if (!CatalogAPI) return;
+    const q = String(rawQuery || "").trim();
+    clearTimeout(globalState.searchDebounceTimer);
+
+    if (q.length < 2) {
+      globalState.searchQuery = "";
+      globalState.searchItems = [];
+      globalState.searchLoading = false;
+      return;
+    }
+
+    if (globalState.searchQuery === q.toLowerCase() && globalState.searchItems.length > 0) {
+      return;
+    }
+
+    const run = async () => {
+      const seq = ++globalState.searchSeq;
+      globalState.searchQuery = q.toLowerCase();
+      globalState.searchLoading = true;
+      if (!els.searchDropdown.hidden) renderSearchDropdown();
+      if (state.view === "catalog") renderLoadMoreButton();
+
+      try {
+        const items = await CatalogAPI.searchGlobal(q);
+        if (seq !== globalState.searchSeq) return;
+        globalState.searchItems = items.filter((item) => !findLocalDuplicate(item));
+      } catch {
+        if (seq === globalState.searchSeq) globalState.searchItems = [];
+      } finally {
+        if (seq === globalState.searchSeq) {
+          globalState.searchLoading = false;
+          if (!els.searchDropdown.hidden && els.searchInput.value.trim().toLowerCase() === q.toLowerCase()) {
+            renderSearchDropdown();
+          }
+          if (state.view === "catalog" && state.search.trim().toLowerCase() === q.toLowerCase()) {
+            renderCatalogGrid(true);
+          }
+        }
+      }
+    };
+
+    if (immediate) {
+      run();
+    } else {
+      globalState.searchDebounceTimer = setTimeout(run, 260);
+    }
+  }
+
+  async function ensureGlobalPersonSearch(personName) {
+    if (!CatalogAPI || !personName) return;
+    const key = personName.trim().toLowerCase();
+    if (globalState.personQuery === key) return;
+    globalState.personQuery = key;
+    globalState.personItems = [];
+    try {
+      const items = await CatalogAPI.searchGlobal(personName);
+      if (globalState.personQuery !== key) return;
+      globalState.personItems = items.filter((item) => !findLocalDuplicate(item));
+      if (state.view === "catalog" && state.personFilter === personName) {
+        renderCatalogGrid(true);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  function getFilteredMovies() {
+    const q = state.search.trim().toLowerCase();
+    let list;
+
+    if (state.tab === "watchlist") {
       const savedIds = Store.getWatchlist();
       list = savedIds.map((id) => getRawMovieById(id)).filter(Boolean);
     } else if (state.tab === "history") {
       const historyItems = Store.getHistory();
       list = historyItems.map((h) => getRawMovieById(h.id)).filter(Boolean);
-    }
-
-    if (state.collectionId) {
-      const col = COLLECTIONS.find((c) => c.id === state.collectionId);
-      if (col) list = list.filter((m) => col.ids.includes(m.id));
-    }
-
-    if (state.personFilter) {
+    } else if (q) {
+      // Combine instant local matches + live global IMDb search results
+      const localMatches = getLocalMovies().filter((m) => I18n.getSearchHaystack(m).includes(q));
+      const seen = new Set(localMatches.map((m) => m.id));
+      const globalMatches =
+        globalState.searchQuery === q
+          ? globalState.searchItems.filter((g) => !seen.has(g.id))
+          : [];
+      list = [...localMatches, ...globalMatches];
+    } else if (state.personFilter) {
       const pLower = state.personFilter.toLowerCase();
-      list = list.filter((m) => {
+      const localMatches = getLocalMovies().filter((m) => {
         const loc = I18n.localizeMovie(m);
         return (
           m.director.toLowerCase().includes(pLower) ||
@@ -1481,11 +1758,33 @@
           m.cast.some((actor) => actor.toLowerCase().includes(pLower))
         );
       });
+      const seen = new Set(localMatches.map((m) => m.id));
+      const globalMatches =
+        globalState.personQuery === pLower
+          ? globalState.personItems.filter((g) => !seen.has(g.id))
+          : [];
+      list = [...localMatches, ...globalMatches];
+    } else {
+      // Merge curated local titles + live global feed for current tab/genre
+      const local = getLocalMovies();
+      const seen = new Set(local.map((m) => m.id));
+      const globalFeed = state.collectionId
+        ? []
+        : globalState.feedItems.filter((g) => !seen.has(g.id));
+      list = [...local, ...globalFeed];
     }
 
-    const q = state.search.trim().toLowerCase();
-    if (q) {
-      list = list.filter((m) => I18n.getSearchHaystack(m).includes(q));
+    if (state.tab === "series") {
+      list = list.filter((m) => isSeriesType(m));
+    } else if (state.tab === "top") {
+      list = list.filter((m) => m.rating >= 7.5 || m.isGlobal);
+    } else if (state.tab === "new") {
+      list = list.filter((m) => m.isNew || m.year >= 2021);
+    }
+
+    if (state.collectionId) {
+      const col = COLLECTIONS.find((c) => c.id === state.collectionId);
+      if (col) list = list.filter((m) => col.ids.includes(m.id));
     }
 
     if (state.genre !== "Усі") {
@@ -1508,7 +1807,7 @@
       list = list.filter((m) => m.rating >= state.minRating);
     }
 
-    if (state.tab !== "history") {
+    if (state.tab !== "history" && !q) {
       const langLocale = I18n.getLang() === "ru" ? "ru" : I18n.getLang() === "en" ? "en" : "uk";
       if (state.sort === "rating" || (state.tab === "top" && state.sort === "popular")) {
         list.sort((a, b) => b.rating - a.rating);
@@ -1519,14 +1818,68 @@
           I18n.localizeMovie(a).title.localeCompare(I18n.localizeMovie(b).title, langLocale)
         );
       } else {
-        list.sort((a, b) => b.votes - a.votes);
+        // Keep curated highlights near top when browsing default popular feed, followed by global hits
+        list.sort((a, b) => {
+          if (Boolean(a.isGlobal) !== Boolean(b.isGlobal)) {
+            return a.isGlobal ? 1 : -1;
+          }
+          return b.votes - a.votes;
+        });
       }
     }
 
     return list;
   }
 
-  function renderCatalogGrid() {
+  function renderLoadMoreButton() {
+    if (!els.catalogLoadMore) return;
+    const isGlobalBrowsable =
+      CatalogAPI &&
+      ["catalog", "series", "top", "new"].includes(state.tab) &&
+      !state.collectionId &&
+      !state.personFilter &&
+      !state.search.trim();
+
+    if (state.search.trim() && globalState.searchLoading) {
+      els.catalogLoadMore.hidden = false;
+      els.catalogLoadMore.innerHTML = `<div class="global-loading-pill"><span class="mini-spinner"></span> ${escapeHtml(t("globalSearching"))}</div>`;
+      return;
+    }
+
+    if (!isGlobalBrowsable) {
+      els.catalogLoadMore.hidden = true;
+      els.catalogLoadMore.innerHTML = "";
+      return;
+    }
+
+    if (globalState.feedLoading) {
+      els.catalogLoadMore.hidden = false;
+      els.catalogLoadMore.innerHTML = `<button type="button" class="load-more-btn" disabled><span class="mini-spinner"></span> ${escapeHtml(t("loadingMoreBtn"))}</button>`;
+      return;
+    }
+
+    if (!globalState.feedHasMore) {
+      els.catalogLoadMore.hidden = true;
+      els.catalogLoadMore.innerHTML = "";
+      return;
+    }
+
+    els.catalogLoadMore.hidden = false;
+    els.catalogLoadMore.innerHTML = `<button type="button" class="load-more-btn" id="catalog-load-more-btn">${escapeHtml(t("loadMoreBtn"))}</button>`;
+    const btn = document.getElementById("catalog-load-more-btn");
+    if (btn) {
+      btn.addEventListener("click", () => ensureGlobalFeed(true));
+    }
+  }
+
+  function renderCatalogGrid(skipGlobalTrigger = false) {
+    if (!skipGlobalTrigger) {
+      if (state.personFilter) {
+        ensureGlobalPersonSearch(state.personFilter);
+      } else if (!state.search.trim()) {
+        ensureGlobalFeed(false);
+      }
+    }
     const tabMeta = {
       catalog: { title: t("tabCatalogTitle"), subtitle: t("tabCatalogSub") },
       series: { title: t("tabSeriesTitle"), subtitle: t("tabSeriesSub") },
@@ -1561,7 +1914,13 @@
     els.moviesGrid.innerHTML = "";
 
     if (movies.length === 0) {
+      if (globalState.searchLoading || globalState.feedLoading) {
+        els.emptyState.hidden = true;
+        renderLoadMoreButton();
+        return;
+      }
       els.emptyState.hidden = false;
+      renderLoadMoreButton();
       if (state.tab === "watchlist" && !hasActiveFilters()) {
         els.emptyTitle.textContent = t("emptyWatchlistTitle");
         els.emptyText.textContent = t("emptyWatchlistText");
@@ -1579,12 +1938,17 @@
     const frag = document.createDocumentFragment();
     movies.forEach((m) => frag.appendChild(createMovieCard(m)));
     els.moviesGrid.appendChild(frag);
+    renderLoadMoreButton();
   }
 
   // --- Movie / Series Detail View ---
   function renderDetailView(movieId) {
     const movie = getMovieById(movieId);
     if (!movie) {
+      if (CatalogAPI && CatalogAPI.isGlobalId(movieId)) {
+        renderDetailLoadingSkeleton(movieId);
+        return;
+      }
       navigateToTab("catalog");
       return;
     }
@@ -1601,12 +1965,17 @@
       }
       return new Date(b.date) - new Date(a.date);
     });
-    const triviaFacts = window.FilmSpaceTrivia ? window.FilmSpaceTrivia.getForMovie(movie.id, I18n.getLang()) : [];
+    const baseTriviaFacts = window.FilmSpaceTrivia ? window.FilmSpaceTrivia.getForMovie(movie.id, I18n.getLang()) : [];
+    const triviaFacts = movie.awards
+      ? [`${t("awardsFactPrefix")}${movie.awards}`, ...baseTriviaFacts]
+      : baseTriviaFacts;
     const likedMap = Store.getLikedComments();
     const seriesMode = isSeries(movie);
+    const seriesKind = isSeriesType(movie);
 
-    let activePlayerUrl = (movie.sources[state.activeSourceIdx] || movie.sources[0]).url;
-    let activePlayerTitle = `${movie.title} — ${(movie.sources[state.activeSourceIdx] || movie.sources[0]).label}`;
+    const activeSrcObj = (movie.sources && (movie.sources[state.activeSourceIdx] || movie.sources[0])) || null;
+    let activePlayerUrl = activeSrcObj ? activeSrcObj.url : "";
+    let activePlayerTitle = `${movie.title} — ${activeSrcObj ? activeSrcObj.label : t("trailerBtn")}`;
     let seriesProgress = null;
     let currentSeasonObj = null;
 
@@ -1617,9 +1986,14 @@
         currentSeasonObj.episodes.find((ep) => ep.number === state.activeEpisode) || currentSeasonObj.episodes[0];
       state.activeSeason = currentSeasonObj.number;
       state.activeEpisode = epObj.number;
-      activePlayerUrl = epObj.url;
+      activePlayerUrl = epObj.url || activePlayerUrl;
       activePlayerTitle = `${movie.title} — ${t("seasonLabel", { n: currentSeasonObj.number })}, ${t("episodeLabel", { n: epObj.number })}: ${epObj.title}`;
     }
+
+    const ytSearchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
+      `${movie.originalTitle || movie.title} ${movie.year} official trailer`
+    )}`;
+    const detailPosterSrc = movie.posterHd || movie.poster;
 
     const directors = movie.director.split(",").map((d) => d.trim()).filter(Boolean);
 
@@ -1638,14 +2012,14 @@
       <div class="detail-topbar">
         <button type="button" class="back-btn" id="detail-back-btn">${escapeHtml(t("backToCatalog"))}</button>
         <div class="breadcrumbs">
-          ${escapeHtml(seriesMode ? t("navSeries") : t("navCatalog"))} / ${escapeHtml(I18n.translateGenre(movie.genres[0] || "Драма"))} / <strong>${escapeHtml(movie.title)}</strong>
+          ${escapeHtml(seriesKind ? t("navSeries") : t("navCatalog"))} / ${escapeHtml(I18n.translateGenre(movie.genres[0] || "Драма"))} / <strong>${escapeHtml(movie.title)}</strong>
         </div>
       </div>
 
       <div class="detail-hero">
         <div class="detail-poster-col">
           <div class="preview-poster is-zoomable" id="detail-poster-zoom" role="button" tabindex="0" aria-label="${escapeHtml(t("zoomPosterHint"))}">
-            <img src="${escapeHtml(movie.poster)}" alt="${escapeHtml(movie.title)}">
+            <img src="${escapeHtml(detailPosterSrc)}" alt="${escapeHtml(movie.title)}"${posterFallbackAttr()}>
             <span class="poster-zoom-badge">${escapeHtml(t("zoomPosterHint"))}</span>
           </div>
 
@@ -1668,7 +2042,7 @@
 
         <div class="detail-info-col">
           <h1>${escapeHtml(movie.title)}</h1>
-          <p class="detail-original-title">${escapeHtml(movie.originalTitle)} • ${movie.year}${seriesMode ? ` • ${escapeHtml(t("seriesTag"))}` : ""}</p>
+          <p class="detail-original-title">${escapeHtml(movie.originalTitle)} • ${escapeHtml(movie.releaseInfo || movie.year)}${seriesKind ? ` • ${escapeHtml(t("seriesTag"))}` : ""}${movie.isGlobal ? ` • IMDb ${escapeHtml(movie.id)}` : ""}</p>
 
           <div class="detail-badges">
             <span class="badge badge-quality">${escapeHtml(movie.quality)}</span>
@@ -1845,13 +2219,23 @@
           </div>
         </div>
         <div class="film-frame">
-          <iframe
+          ${
+            activePlayerUrl
+              ? `<iframe
             src="${escapeHtml(activePlayerUrl)}?rel=0"
             title="${escapeHtml(activePlayerTitle)}"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
             referrerpolicy="strict-origin-when-cross-origin"
             allowfullscreen
-          ></iframe>
+          ></iframe>`
+              : `<div class="player-fallback-box">
+            <div class="player-fallback-icon" aria-hidden="true">🎬</div>
+            <p>${escapeHtml(t("trailerFallbackHint"))}</p>
+            <a href="${escapeHtml(ytSearchUrl)}" target="_blank" rel="noopener" class="primary-btn" style="text-decoration:none;">
+              ${escapeHtml(t("openYoutubeTrailerBtn"))}
+            </a>
+          </div>`
+          }
         </div>
       </section>
 
@@ -2566,6 +2950,7 @@
           els.searchInput.value = val;
           state.search = val;
           Store.addRecentSearch(val);
+          scheduleGlobalSearch(val, true);
           renderSearchDropdown(false);
           if (state.view !== "catalog") {
             state.view = "catalog";
@@ -2587,25 +2972,43 @@
       return;
     }
 
-    const matches = getAllMovies().filter((m) => I18n.getSearchHaystack(m).includes(q)).slice(0, 6);
+    const localMatches = getLocalMovies().filter((m) => I18n.getSearchHaystack(m).includes(q)).slice(0, 5);
+    const globalMatches =
+      globalState.searchQuery === q
+        ? globalState.searchItems.slice(0, 8)
+        : [];
 
-    if (matches.length === 0) {
-      els.searchDropdown.innerHTML = `<div class="search-empty">${escapeHtml(t("searchEmpty", { q }))}</div>`;
-    } else {
-      els.searchDropdown.innerHTML = matches
+    function renderDropdownItems(list) {
+      return list
         .map((rawM) => {
           const m = I18n.localizeMovie(rawM);
           return `
         <button type="button" class="search-item" data-movie-id="${escapeHtml(m.id)}">
-          <img src="${escapeHtml(m.poster)}" alt="${escapeHtml(m.title)}">
+          <img src="${escapeHtml(m.poster)}" alt="${escapeHtml(m.title)}"${posterFallbackAttr()}>
           <div class="search-item-info">
-            <div class="search-item-title">${escapeHtml(m.title)}${isSeries(m) ? ` (${escapeHtml(t("seriesTag"))})` : ""}</div>
+            <div class="search-item-title">${escapeHtml(m.title)}${isSeriesType(m) ? ` (${escapeHtml(t("seriesTag"))})` : ""}</div>
             <div class="search-item-meta">${m.year} • ★ ${m.rating.toFixed(1)} • ${escapeHtml(m.genres.slice(0, 2).map((g) => I18n.translateGenre(g)).join(", "))}</div>
           </div>
         </button>
       `;
         })
         .join("");
+    }
+
+    if (localMatches.length === 0 && globalMatches.length === 0 && !globalState.searchLoading) {
+      els.searchDropdown.innerHTML = `<div class="search-empty">${escapeHtml(t("searchEmpty", { q }))}</div>`;
+    } else {
+      const parts = [];
+      if (localMatches.length > 0) {
+        parts.push(renderDropdownItems(localMatches));
+      }
+      if (globalState.searchLoading) {
+        parts.push(`<div class="search-section-label"><span class="mini-spinner"></span> ${escapeHtml(t("globalSearching"))}</div>`);
+      } else if (globalMatches.length > 0) {
+        parts.push(`<div class="search-section-label">${escapeHtml(t("globalSearchHeading"))}</div>`);
+        parts.push(renderDropdownItems(globalMatches));
+      }
+      els.searchDropdown.innerHTML = parts.join("");
 
       els.searchDropdown.querySelectorAll(".search-item").forEach((item) => {
         item.addEventListener("click", () => {
@@ -3111,12 +3514,13 @@
 
   els.searchInput.addEventListener("input", () => {
     state.search = els.searchInput.value;
+    scheduleGlobalSearch(state.search, false);
     renderSearchDropdown();
     if (state.view === "catalog") {
       renderGreeting();
       renderHero();
       renderCollections();
-      renderCatalogGrid();
+      renderCatalogGrid(true);
     }
   });
 
@@ -3124,6 +3528,7 @@
     if (e.key === "Enter") {
       e.preventDefault();
       if (Store.addRecentSearch) Store.addRecentSearch(els.searchInput.value);
+      scheduleGlobalSearch(els.searchInput.value, true);
       els.searchDropdown.hidden = true;
       if (state.view !== "catalog") {
         state.view = "catalog";
@@ -3131,6 +3536,8 @@
         state.activeMovieId = null;
         window.location.hash = "#catalog";
         render();
+      } else {
+        renderCatalogGrid(true);
       }
     } else if (e.key === "Escape") {
       els.searchDropdown.hidden = true;
@@ -3138,6 +3545,7 @@
   });
 
   els.searchSubmit.addEventListener("click", () => {
+    scheduleGlobalSearch(els.searchInput.value, true);
     els.searchDropdown.hidden = true;
     if (state.view !== "catalog") {
       state.view = "catalog";
@@ -3150,7 +3558,7 @@
       renderHero();
       renderContinueWatching();
       renderCollections();
-      renderCatalogGrid();
+      renderCatalogGrid(true);
     }
   });
 
