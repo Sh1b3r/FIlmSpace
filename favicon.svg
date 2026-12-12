@@ -1,34 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <defs>
-    <linearGradient id="fsCyan" x1="8" y1="54" x2="58" y2="10" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0de4ee"/>
-      <stop offset="55%" stop-color="#00c8ff"/>
-      <stop offset="100%" stop-color="#209cff"/>
-    </linearGradient>
-  </defs>
   <rect x="1.5" y="1.5" width="61" height="61" rx="14" fill="#0b1021" stroke="#1b3a5c" stroke-width="2.5"/>
-  <!-- Planet circle (upper & lower arcs) -->
-  <path d="M16.5 38.5 A16.5 16.5 0 1 1 46.8 25.2" stroke="url(#fsCyan)" stroke-width="3" stroke-linecap="round"/>
-  <path d="M22.2 46.5 A16.5 16.5 0 0 0 43.2 44.6" stroke="url(#fsCyan)" stroke-width="2.8" stroke-linecap="round"/>
-  <!-- Filmstrip belt across planet -->
-  <path d="M15.8 33.2 Q30.5 30.8 44.6 20.8" stroke="url(#fsCyan)" stroke-width="2.2" stroke-linecap="round"/>
-  <path d="M16.6 38.8 Q32.5 36.2 47.4 25.2" stroke="url(#fsCyan)" stroke-width="2.2" stroke-linecap="round"/>
-  <!-- Filmstrip sprocket dividers -->
-  <line x1="21.5" y1="32.4" x2="22.4" y2="37.6" stroke="url(#fsCyan)" stroke-width="2"/>
-  <line x1="27.8" y1="30.8" x2="29.0" y2="35.8" stroke="url(#fsCyan)" stroke-width="2"/>
-  <line x1="34.2" y1="28.1" x2="35.7" y2="32.8" stroke="url(#fsCyan)" stroke-width="2"/>
-  <line x1="40.0" y1="24.5" x2="41.8" y2="28.9" stroke="url(#fsCyan)" stroke-width="2"/>
-  <!-- Star inside planet -->
+  <path d="M16.5 38.5 A16.5 16.5 0 1 1 46.8 25.2" stroke="#0de4ee" stroke-width="3" stroke-linecap="round"/>
+  <path d="M22.2 46.5 A16.5 16.5 0 0 0 43.2 44.6" stroke="#209cff" stroke-width="2.8" stroke-linecap="round"/>
+  <path d="M15.8 33.2 Q30.5 30.8 44.6 20.8" stroke="#0de4ee" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M16.6 38.8 Q32.5 36.2 47.4 25.2" stroke="#0de4ee" stroke-width="2.2" stroke-linecap="round"/>
+  <line x1="21.5" y1="32.4" x2="22.4" y2="37.6" stroke="#0de4ee" stroke-width="2"/>
+  <line x1="27.8" y1="30.8" x2="29.0" y2="35.8" stroke="#0de4ee" stroke-width="2"/>
+  <line x1="34.2" y1="28.1" x2="35.7" y2="32.8" stroke="#0de4ee" stroke-width="2"/>
+  <line x1="40.0" y1="24.5" x2="41.8" y2="28.9" stroke="#0de4ee" stroke-width="2"/>
   <path d="M24.2 21.6 L25.2 24.0 L27.6 25.0 L25.2 26.0 L24.2 28.4 L23.2 26.0 L20.8 25.0 L23.2 24.0 Z" fill="#0de4ee"/>
-  <!-- Outer tilted orbit ring -->
-  <path d="M14.5 37.8 C6.8 42.6 8.2 48.2 19.8 47.6 C33.5 46.8 49.5 40.2 54.4 33.2 C57.2 29.2 54.8 25.8 49.0 26.2" stroke="url(#fsCyan)" stroke-width="3.4" stroke-linecap="round"/>
-  <!-- Rocket trail -->
-  <path d="M34 39.2 Q43.5 33.2 49.2 25.6" stroke="url(#fsCyan)" stroke-width="2.1" stroke-linecap="round"/>
-  <!-- Rocket -->
+  <path d="M14.5 37.8 C6.8 42.6 8.2 48.2 19.8 47.6 C33.5 46.8 49.5 40.2 54.4 33.2 C57.2 29.2 54.8 25.8 49.0 26.2" stroke="#00c8ff" stroke-width="3.4" stroke-linecap="round"/>
+  <path d="M34 39.2 Q43.5 33.2 49.2 25.6" stroke="#0de4ee" stroke-width="2.1" stroke-linecap="round"/>
   <g transform="translate(51.5 19.2) rotate(36)">
     <path d="M0 -6.2 C2.8 -3.4 3.4 0.8 2.6 4.4 L0 3.2 L-2.6 4.4 C-3.4 0.8 -2.8 -3.4 0 -6.2 Z" fill="#0de4ee"/>
-    <path d="M-2.4 1.6 L-5.2 4.6 L-2.2 4.2 Z" fill="#00c8ff"/>
-    <path d="M2.4 1.6 L5.2 4.6 L2.2 4.2 Z" fill="#00c8ff"/>
+    <path d="M-2.4 1.6 L-5.2 4.6 L-2.2 4.2 Z" fill="#209cff"/>
+    <path d="M2.4 1.6 L5.2 4.6 L2.2 4.2 Z" fill="#209cff"/>
     <circle cx="0" cy="-1.2" r="1.35" fill="#0b1021"/>
   </g>
 </svg>

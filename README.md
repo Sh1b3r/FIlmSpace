@@ -2,6 +2,7 @@
 
 Космічний онлайн-кінотеатр у фірмовому стилі **glassmorphism + neon cyan (`#0de4ee` / `#209cff`)** із живим каталогом фільмів та серіалів, інтерактивним плеєром, профілем користувача та автоматичною локалізацією.
 
+**Live Demo (Vercel):** https://filmspace-cinema.vercel.app/
 **Live Demo (GitHub Pages):** https://sh1b3r.github.io/FIlmSpace/
 
 ---
