@@ -63,8 +63,8 @@
 
   const UI = {
     uk: {
-      pageTitle: "Film Space — Онлайн-кінотеатр",
-      authPageTitle: "Film Space — Авторизація",
+      pageTitle: "FIlmSpace",
+      authPageTitle: "FIlmSpace",
       navCatalog: "Каталог",
       navSeries: "Серіали",
       navTop: "Топ",
@@ -262,8 +262,8 @@
     },
 
     ru: {
-      pageTitle: "Film Space — Онлайн-кинотеатр",
-      authPageTitle: "Film Space — Авторизация",
+      pageTitle: "FIlmSpace",
+      authPageTitle: "FIlmSpace",
       navCatalog: "Каталог",
       navSeries: "Сериалы",
       navTop: "Топ",
@@ -461,8 +461,8 @@
     },
 
     en: {
-      pageTitle: "Film Space — Online Cinema",
-      authPageTitle: "Film Space — Sign In",
+      pageTitle: "FIlmSpace",
+      authPageTitle: "FIlmSpace",
       navCatalog: "Catalog",
       navSeries: "Series",
       navTop: "Top",
