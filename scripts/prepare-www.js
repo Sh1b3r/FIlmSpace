@@ -11,6 +11,8 @@ const files = [
   "authorization.css",
   "manifest.webmanifest",
   "sw.js",
+  "favicon.ico",
+  "favicon.png",
   "logo.png"
 ];
 
