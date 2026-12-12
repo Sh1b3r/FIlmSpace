@@ -1479,7 +1479,7 @@
 
     card.innerHTML = `
       <div class="movie-poster-box">
-        <img src="${escapeHtml(movie.poster)}" alt="${escapeHtml(movie.title)}" loading="lazy"${posterFallbackAttr()}>
+        <img src="${escapeHtml(movie.poster)}" alt="${escapeHtml(movie.title)}" loading="lazy" decoding="async"${posterFallbackAttr()}>
         <div class="poster-badges">
           <div class="poster-badges-left">
             <span class="poster-pill rating">★ ${score}</span>

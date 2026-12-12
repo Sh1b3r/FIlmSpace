@@ -13,7 +13,8 @@ const files = [
   "sw.js",
   "favicon.ico",
   "favicon.png",
-  "logo.png"
+  "logo.png",
+  "logo.webp"
 ];
 
 const dirs = ["js", "posters", "icons"];

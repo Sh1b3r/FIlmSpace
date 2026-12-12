@@ -2,8 +2,8 @@
   const CINEMETA_BASE = "https://v3-cinemeta.strem.io";
   const CACHE_STORAGE_KEY = "filmspace_global_cache_v1";
   const TRANSLATION_CACHE_KEY = "filmspace_global_tr_v1";
-  const MAX_PERSISTED_ITEMS = 160;
-  const MAX_TRANSLATION_ITEMS = 120;
+  const MAX_PERSISTED_ITEMS = 60;
+  const MAX_TRANSLATION_ITEMS = 60;
 
   // Map English IMDb/Cinemeta genres -> canonical Ukrainian keys used by FilmSpace
   const EN_TO_UK_GENRE = {
