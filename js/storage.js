@@ -7,7 +7,9 @@
     HISTORY: "filmspace_history_v1",
     RATINGS: "filmspace_ratings_v1",
     COMMENTS: "filmspace_comments_v1",
-    COMMENT_LIKES: "filmspace_comment_likes_v1"
+    COMMENT_LIKES: "filmspace_comment_likes_v1",
+    CUSTOM_MOVIES: "filmspace_custom_movies_v1",
+    TMDB_KEY: "filmspace_tmdb_key_v1"
   };
 
   function readJSON(key, fallback) {
@@ -38,8 +40,68 @@
     commentsByMovie: {}, // { [movieId]: [comment, ...] }
     allUserComments: [], // [{ movieId, comment }]
     likedCommentIds: {}, // { [commentId]: true }
-    communityRatings: {} // { [movieId]: { sum, count } }
+    communityRatings: {}, // { [movieId]: { sum, count } }
+    customMovies: readJSON(KEYS.CUSTOM_MOVIES, [])
   };
+
+  function mapDbMovie(row) {
+    const trailer = row.trailer_url || "https://www.youtube.com/embed/zSWdZVtXT7E";
+    return {
+      id: row.id,
+      type: row.type === "series" ? "series" : "movie",
+      title: row.title,
+      originalTitle: row.original_title || row.title,
+      tagline: row.tagline || "",
+      poster: row.poster_url,
+      year: Number(row.year) || 2024,
+      quality: row.quality || "4K UHD",
+      ageRating: row.age_rating || "12+",
+      country: row.country || "США",
+      genres: Array.isArray(row.genres) && row.genres.length ? row.genres : ["Драма"],
+      durationMin: Number(row.duration_min) || 110,
+      duration: row.duration || "1 год 50 хв",
+      rating: Number(row.rating) || 8.0,
+      votes: 120,
+      director: row.director || "—",
+      cast: Array.isArray(row.cast_list) ? row.cast_list : [],
+      budget: row.budget || "—",
+      description: row.description || "",
+      featured: Boolean(row.featured),
+      isNew: row.is_new !== false,
+      sources: [{ label: "Трейлер", voice: "HD", url: trailer }],
+      seasons:
+        row.type === "series"
+          ? [
+              {
+                number: 1,
+                title: "Сезон 1",
+                episodes: [{ number: 1, title: "Пілот", duration: "45 хв", url: trailer }]
+              }
+            ]
+          : undefined,
+      similar: [],
+      defaultComments: [],
+      isCustom: true,
+      createdBy: row.created_by || null
+    };
+  }
+
+  async function hydrateCustomMovies() {
+    const sb = getClient();
+    if (!sb) return;
+    try {
+      const { data, error } = await sb
+        .from("custom_movies")
+        .select("*")
+        .order("created_at", { ascending: false });
+      if (!error && data) {
+        cloud.customMovies = data.map(mapDbMovie);
+        writeJSON(KEYS.CUSTOM_MOVIES, cloud.customMovies);
+      }
+    } catch {
+      // keep cached custom movies
+    }
+  }
 
   const syncListeners = new Set();
   function emitSync() {
@@ -271,7 +333,7 @@
           cloud.user = null;
           localStorage.removeItem(KEYS.SESSION);
         }
-        await hydrateCommunityRatings();
+        await Promise.all([hydrateCommunityRatings(), hydrateCustomMovies()]);
       } catch {
         // stay resilient offline
       }
@@ -753,6 +815,98 @@
         }
       }
       return willLike;
+    },
+
+    // --- Cloud Custom Movies (Admin Panel & TMDB Import) ---
+    getCustomMovies() {
+      return cloud.customMovies || [];
+    },
+
+    async addCustomMovie(input) {
+      const sb = getClient();
+      const user = this.getCurrentUser();
+      if (!sb || !user || !user.id) {
+        return { ok: false, error: "Увійдіть в акаунт, щоб додавати фільми в хмарний каталог." };
+      }
+
+      const slug =
+        "custom-" +
+        String(input.originalTitle || input.title || "movie")
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "")
+          .slice(0, 28) +
+        "-" +
+        Date.now().toString(36);
+
+      const row = {
+        id: slug,
+        type: input.type === "series" ? "series" : "movie",
+        title: String(input.title || "").trim(),
+        original_title: String(input.originalTitle || input.title || "").trim(),
+        tagline: String(input.tagline || "").trim(),
+        poster_url: String(input.poster || "").trim(),
+        year: Number(input.year) || new Date().getFullYear(),
+        quality: input.quality || "4K UHD",
+        age_rating: input.ageRating || "12+",
+        country: String(input.country || "США").trim(),
+        genres: Array.isArray(input.genres) && input.genres.length ? input.genres : ["Драма"],
+        duration_min: Number(input.durationMin) || 110,
+        duration: String(input.duration || "1 год 50 хв").trim(),
+        rating: Math.max(1, Math.min(10, Number(input.rating) || 8.0)),
+        director: String(input.director || "—").trim(),
+        cast_list: Array.isArray(input.cast) ? input.cast : [],
+        budget: String(input.budget || "—").trim(),
+        description: String(input.description || "").trim(),
+        trailer_url: String(input.trailerUrl || "").trim(),
+        featured: false,
+        is_new: true,
+        created_by: user.id
+      };
+
+      try {
+        const { data, error } = await sb.from("custom_movies").insert(row).select("*").single();
+        if (error) return { ok: false, error: error.message };
+        const mapped = mapDbMovie(data);
+        cloud.customMovies = [mapped, ...cloud.customMovies.filter((m) => m.id !== mapped.id)];
+        writeJSON(KEYS.CUSTOM_MOVIES, cloud.customMovies);
+        emitSync();
+        return { ok: true, movie: mapped };
+      } catch (err) {
+        return { ok: false, error: err.message || "Помилка збереження." };
+      }
+    },
+
+    async deleteCustomMovie(movieId) {
+      const sb = getClient();
+      const user = this.getCurrentUser();
+      if (!sb || !user || !user.id) return { ok: false, error: "Потрібна авторизація." };
+
+      try {
+        const { error } = await sb.from("custom_movies").delete().eq("id", movieId);
+        if (error) return { ok: false, error: error.message };
+        cloud.customMovies = cloud.customMovies.filter((m) => m.id !== movieId);
+        writeJSON(KEYS.CUSTOM_MOVIES, cloud.customMovies);
+        emitSync();
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err.message || "Не вдалося видалити." };
+      }
+    },
+
+    getTmdbApiKey() {
+      try {
+        return localStorage.getItem(KEYS.TMDB_KEY) || "";
+      } catch {
+        return "";
+      }
+    },
+    setTmdbApiKey(key) {
+      try {
+        localStorage.setItem(KEYS.TMDB_KEY, String(key || "").trim());
+      } catch {
+        // ignore
+      }
     }
   };
 })();

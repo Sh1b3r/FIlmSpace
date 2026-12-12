@@ -6,9 +6,10 @@
   const t = (key, vars) => I18n.t(key, vars);
 
   const state = {
-    view: "catalog", // catalog | detail | profile
+    view: "catalog", // catalog | detail | profile | admin
     tab: "catalog", // catalog | series | top | new | watchlist | history
     profileTab: "watched", // watched | ratings | comments
+    adminTab: "manual", // manual | tmdb
     genre: "Усі", // canonical UK key
     quality: "all",
     yearRange: "all",
@@ -29,6 +30,7 @@
   let trailerMovieId = null;
   let rouletteWinnerId = null;
   let rouletteTimer = null;
+  let deferredInstallPrompt = null;
   const greetingPhraseIdx = Math.floor(Math.random() * 4);
 
   // DOM refs
@@ -36,6 +38,9 @@
     catalogView: document.getElementById("catalog-view"),
     detailView: document.getElementById("detail-view"),
     profileView: document.getElementById("profile-view"),
+    adminView: document.getElementById("admin-view"),
+    pwaInstallBtn: document.getElementById("pwa-install-btn"),
+    footerAdminBtn: document.getElementById("footer-admin-btn"),
     greetingBanner: document.getElementById("greeting-banner"),
     heroStage: document.getElementById("hero-stage"),
     heroSection: document.getElementById("hero-section"),
@@ -121,14 +126,19 @@
     }, 2600);
   }
 
+  function getAllMovies() {
+    const custom = Store.getCustomMovies ? Store.getCustomMovies() : [];
+    return [...custom, ...MOVIES];
+  }
+
   function getAllGenres() {
     const set = new Set(["Усі"]);
-    MOVIES.forEach((m) => m.genres.forEach((g) => set.add(g)));
+    getAllMovies().forEach((m) => m.genres.forEach((g) => set.add(g)));
     return Array.from(set);
   }
 
   function getRawMovieById(id) {
-    return MOVIES.find((m) => m.id === id) || null;
+    return getAllMovies().find((m) => m.id === id) || null;
   }
 
   function getMovieById(id) {
@@ -316,6 +326,7 @@
           <div class="user-menu-email">${escapeHtml(user.email)}</div>
         </div>
         <button type="button" role="menuitem" data-user-action="profile">${escapeHtml(t("menuProfile"))}</button>
+        <button type="button" role="menuitem" data-user-action="admin">🎬 Адмін-панель</button>
         <button type="button" role="menuitem" data-user-action="avatar">${escapeHtml(avatarUrl ? t("menuChangeAvatar") : t("menuAddAvatar"))}</button>
         ${avatarUrl ? `<button type="button" role="menuitem" data-user-action="remove-avatar">${escapeHtml(t("menuRemoveAvatar"))}</button>` : ""}
         <button type="button" role="menuitem" data-user-action="watchlist">${escapeHtml(t("menuWatchlist"))}</button>
@@ -345,6 +356,8 @@
       menu.hidden = true;
       if (action === "profile") {
         navigateToProfile();
+      } else if (action === "admin") {
+        navigateToAdmin();
       } else if (action === "avatar") {
         triggerAvatarUpload();
       } else if (action === "remove-avatar") {
@@ -389,8 +402,19 @@
   function navigateToProfile() {
     state.view = "profile";
     state.activeMovieId = null;
+    renderDetailView._fetchedFor = null;
     exitCinemaMode();
     window.location.hash = "#profile";
+    render();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function navigateToAdmin() {
+    state.view = "admin";
+    state.activeMovieId = null;
+    renderDetailView._fetchedFor = null;
+    exitCinemaMode();
+    window.location.hash = "#admin";
     render();
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -451,6 +475,12 @@
     const hash = window.location.hash.replace(/^#/, "");
     if (hash === "profile") {
       state.view = "profile";
+      state.activeMovieId = null;
+      render();
+      return;
+    }
+    if (hash === "admin") {
+      state.view = "admin";
       state.activeMovieId = null;
       render();
       return;
@@ -1102,7 +1132,7 @@
   function spinRoulette() {
     clearTimeout(rouletteTimer);
     let pool = getFilteredMovies();
-    if (pool.length < 2) pool = MOVIES;
+    if (pool.length < 2) pool = getAllMovies();
 
     els.rouletteModal.hidden = false;
     els.rouletteGoBtn.disabled = true;
@@ -1302,7 +1332,7 @@
   }
 
   function getFilteredMovies() {
-    let list = [...MOVIES];
+    let list = [...getAllMovies()];
 
     if (state.tab === "series") {
       list = list.filter((m) => isSeries(m));
@@ -1470,12 +1500,13 @@
 
     const similarIds = new Set(movie.similar || []);
     const primarySimilar = (movie.similar || []).map((id) => getMovieById(id)).filter(Boolean);
-    const extraSimilar = MOVIES.filter(
-      (m) => m.id !== movie.id && !similarIds.has(m.id) && m.genres.some((g) => movie.genres.includes(g))
-    ).map((m) => I18n.localizeMovie(m));
-    const fallbackSimilar = MOVIES.filter(
-      (m) => m.id !== movie.id && !similarIds.has(m.id) && !extraSimilar.some((ex) => ex.id === m.id)
-    ).map((m) => I18n.localizeMovie(m));
+    const allM = getAllMovies();
+    const extraSimilar = allM
+      .filter((m) => m.id !== movie.id && !similarIds.has(m.id) && m.genres.some((g) => movie.genres.includes(g)))
+      .map((m) => I18n.localizeMovie(m));
+    const fallbackSimilar = allM
+      .filter((m) => m.id !== movie.id && !similarIds.has(m.id) && !extraSimilar.some((ex) => ex.id === m.id))
+      .map((m) => I18n.localizeMovie(m));
     const similarMovies = [...primarySimilar, ...extraSimilar, ...fallbackSimilar].slice(0, 8);
 
     els.detailView.innerHTML = `
@@ -2216,7 +2247,7 @@
       return;
     }
 
-    const matches = MOVIES.filter((m) => I18n.getSearchHaystack(m).includes(q)).slice(0, 6);
+    const matches = getAllMovies().filter((m) => I18n.getSearchHaystack(m).includes(q)).slice(0, 6);
 
     if (matches.length === 0) {
       els.searchDropdown.innerHTML = `<div class="search-empty">${escapeHtml(t("searchEmpty", { q }))}</div>`;
@@ -2244,6 +2275,370 @@
     els.searchDropdown.hidden = false;
   }
 
+  // --- Admin Panel View (#admin) + TMDB 1-Click Importer ---
+  function toYouTubeEmbed(rawUrl) {
+    const u = String(rawUrl || "").trim();
+    if (!u) return "https://www.youtube.com/embed/zSWdZVtXT7E";
+    if (u.includes("/embed/")) return u;
+    const match = u.match(/(?:v=|youtu\.be\/|shorts\/)([A-Za-z0-9_-]{11})/);
+    return match ? `https://www.youtube.com/embed/${match[1]}` : u;
+  }
+
+  function renderAdminView() {
+    const user = Store.getCurrentUser();
+    const customList = Store.getCustomMovies ? Store.getCustomMovies() : [];
+    const savedTmdbKey = Store.getTmdbApiKey ? Store.getTmdbApiKey() : "";
+
+    els.adminView.innerHTML = `
+      <div class="detail-topbar">
+        <button type="button" class="back-btn" id="admin-back-btn">${escapeHtml(t("backToCatalog"))}</button>
+        <div class="breadcrumbs">Film Space / <strong>Адмін-панель</strong></div>
+      </div>
+
+      <div class="admin-card">
+        <div class="admin-header">
+          <div>
+            <h1>🎬 Адмін-панель каталогу</h1>
+            <p class="section-subtitle">Додавайте фільми та серіали в хмарну базу Supabase — вони миттєво з'являться у всіх користувачів</p>
+          </div>
+          <div class="profile-tabs" style="margin:0;">
+            <button type="button" class="chip ${state.adminTab === "manual" ? "is-active" : ""}" data-admin-tab="manual">✍ Додати вручну</button>
+            <button type="button" class="chip ${state.adminTab === "tmdb" ? "is-active" : ""}" data-admin-tab="tmdb">🌐 Імпорт із TMDB</button>
+          </div>
+        </div>
+
+        ${
+          !user
+            ? `<div class="empty-state"><h2>Потрібна авторизація</h2><p>Увійдіть в обліковий запис Film Space, щоб додавати фільми в хмарний каталог.</p><a href="authorization.html" class="primary-btn" style="text-decoration:none;">Увійти / Реєстрація</a></div>`
+            : state.adminTab === "manual"
+            ? `
+          <form id="admin-add-form">
+            <div class="admin-form-grid">
+              <div class="admin-field">
+                <label for="adm-title">Назва *</label>
+                <input type="text" id="adm-title" required placeholder="Наприклад: Матриця">
+              </div>
+              <div class="admin-field">
+                <label for="adm-orig">Оригінальна назва</label>
+                <input type="text" id="adm-orig" placeholder="The Matrix">
+              </div>
+              <div class="admin-field">
+                <label for="adm-type">Тип</label>
+                <select id="adm-type">
+                  <option value="movie">Фільм</option>
+                  <option value="series">Серіал</option>
+                </select>
+              </div>
+              <div class="admin-field">
+                <label for="adm-year">Рік виходу *</label>
+                <input type="number" id="adm-year" value="2024" min="1900" max="2035" required>
+              </div>
+              <div class="admin-field">
+                <label for="adm-rating">Рейтинг (1–10)</label>
+                <input type="number" id="adm-rating" value="8.5" step="0.1" min="1" max="10">
+              </div>
+              <div class="admin-field">
+                <label for="adm-quality">Якість</label>
+                <select id="adm-quality">
+                  <option value="4K UHD">4K UHD</option>
+                  <option value="Full HD">Full HD</option>
+                </select>
+              </div>
+              <div class="admin-field full-span">
+                <label for="adm-poster">URL постера (JPG / PNG / WebP) *</label>
+                <input type="url" id="adm-poster" required placeholder="https://image.tmdb.org/t/p/w500/...">
+                <div class="admin-poster-preview" id="adm-poster-preview" hidden>
+                  <img id="adm-poster-img" alt="Попередній перегляд">
+                  <span class="section-subtitle">Попередній перегляд постера</span>
+                </div>
+              </div>
+              <div class="admin-field full-span">
+                <label for="adm-trailer">YouTube посилання на трейлер</label>
+                <input type="url" id="adm-trailer" placeholder="https://www.youtube.com/watch?v=...">
+              </div>
+              <div class="admin-field">
+                <label for="adm-genres">Жанри (через кому)</label>
+                <input type="text" id="adm-genres" value="Фантастика, Бойовик">
+              </div>
+              <div class="admin-field">
+                <label for="adm-duration">Тривалість</label>
+                <input type="text" id="adm-duration" value="2 год 15 хв">
+              </div>
+              <div class="admin-field">
+                <label for="adm-director">Режисер</label>
+                <input type="text" id="adm-director" placeholder="Лана Вачовскі">
+              </div>
+              <div class="admin-field">
+                <label for="adm-cast">Актори (через кому)</label>
+                <input type="text" id="adm-cast" placeholder="Кіану Рівз, Лоуренс Фішберн">
+              </div>
+              <div class="admin-field full-span">
+                <label for="adm-desc">Опис сюжету</label>
+                <textarea id="adm-desc" rows="3" placeholder="Короткий опис фільму або серіалу..."></textarea>
+              </div>
+            </div>
+            <div style="margin-top: 20px; display: flex; justify-content: flex-end;">
+              <button type="submit" class="primary-btn" id="adm-submit-btn">+ Додати у каталог Film Space</button>
+            </div>
+          </form>
+        `
+            : `
+          <div>
+            <p class="section-subtitle" style="margin-bottom: 14px;">Вставте безкоштовний API-ключ із <strong>themoviedb.org/settings/api</strong> (v3 key), щоб шукати й імпортувати фільми в 1 клік:</p>
+            <div class="tmdb-bar">
+              <input type="password" id="tmdb-key-input" value="${escapeHtml(savedTmdbKey)}" placeholder="TMDB API Key (v3)">
+              <button type="button" class="secondary-btn" id="tmdb-save-key">Зберегти ключ</button>
+            </div>
+            <div class="tmdb-bar">
+              <input type="search" id="tmdb-search-input" placeholder="Пошук у базі TMDB (наприклад: Matrix, Avatar, Witcher)...">
+              <button type="button" class="primary-btn" id="tmdb-search-btn">Шукати в TMDB</button>
+            </div>
+            <div id="tmdb-results" class="tmdb-results-grid"></div>
+          </div>
+        `
+        }
+      </div>
+
+      <div class="admin-card">
+        <div class="admin-header" style="margin-bottom: 14px;">
+          <h2>Додані тайтли в хмарі (${customList.length})</h2>
+        </div>
+        ${
+          customList.length === 0
+            ? `<p class="comments-empty">Поки що жодного власного фільму не додано. Скористайтеся формою вище!</p>`
+            : `<div class="profile-list">
+                ${customList
+                  .map(
+                    (m) => `
+                  <div class="profile-row-card">
+                    <div class="profile-row-left" data-open-movie="${escapeHtml(m.id)}">
+                      <img src="${escapeHtml(m.poster)}" alt="${escapeHtml(m.title)}">
+                      <div>
+                        <div class="profile-row-title">${escapeHtml(m.title)}</div>
+                        <div class="profile-row-sub">${m.year} • ★ ${m.rating.toFixed(1)} • ${escapeHtml(m.genres.join(", "))}</div>
+                      </div>
+                    </div>
+                    <div style="display:flex; gap:8px;">
+                      <button type="button" class="secondary-btn" data-open-movie="${escapeHtml(m.id)}">Відкрити</button>
+                      ${
+                        user && m.createdBy === user.id
+                          ? `<button type="button" class="ghost-btn" data-del-custom="${escapeHtml(m.id)}">Видалити</button>`
+                          : ""
+                      }
+                    </div>
+                  </div>
+                `
+                  )
+                  .join("")}
+              </div>`
+        }
+      </div>
+    `;
+
+    document.getElementById("admin-back-btn").addEventListener("click", () => navigateToTab("catalog"));
+    els.adminView.querySelectorAll("[data-admin-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.adminTab = btn.dataset.adminTab;
+        renderAdminView();
+      });
+    });
+
+    els.adminView.querySelectorAll("[data-open-movie]").forEach((el) => {
+      el.addEventListener("click", () => navigateToMovie(el.dataset.openMovie));
+    });
+
+    els.adminView.querySelectorAll("[data-del-custom]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const res = await Store.deleteCustomMovie(btn.dataset.delCustom);
+        if (!res.ok) {
+          showToast(res.error);
+          return;
+        }
+        renderAdminView();
+        showToast("Фільм видалено з хмарного каталогу");
+      });
+    });
+
+    // Manual add handlers
+    const form = document.getElementById("admin-add-form");
+    if (form) {
+      const posterInput = document.getElementById("adm-poster");
+      const previewWrap = document.getElementById("adm-poster-preview");
+      const previewImg = document.getElementById("adm-poster-img");
+      posterInput.addEventListener("input", () => {
+        const val = posterInput.value.trim();
+        if (val.startsWith("http")) {
+          previewImg.src = val;
+          previewWrap.hidden = false;
+        } else {
+          previewWrap.hidden = true;
+        }
+      });
+
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const btn = document.getElementById("adm-submit-btn");
+        btn.disabled = true;
+        const payload = {
+          title: document.getElementById("adm-title").value.trim(),
+          originalTitle: document.getElementById("adm-orig").value.trim(),
+          type: document.getElementById("adm-type").value,
+          year: Number(document.getElementById("adm-year").value),
+          rating: Number(document.getElementById("adm-rating").value),
+          quality: document.getElementById("adm-quality").value,
+          poster: posterInput.value.trim(),
+          trailerUrl: toYouTubeEmbed(document.getElementById("adm-trailer").value),
+          genres: document
+            .getElementById("adm-genres")
+            .value.split(",")
+            .map((g) => g.trim())
+            .filter(Boolean),
+          duration: document.getElementById("adm-duration").value.trim(),
+          director: document.getElementById("adm-director").value.trim(),
+          cast: document
+            .getElementById("adm-cast")
+            .value.split(",")
+            .map((a) => a.trim())
+            .filter(Boolean),
+          description: document.getElementById("adm-desc").value.trim()
+        };
+
+        const res = await Store.addCustomMovie(payload);
+        btn.disabled = false;
+        if (!res.ok) {
+          showToast(res.error);
+          return;
+        }
+        showToast(`«${res.movie.title}» додано в хмарний каталог!`);
+        renderAdminView();
+      });
+    }
+
+    // TMDB Importer handlers
+    const tmdbSearchBtn = document.getElementById("tmdb-search-btn");
+    if (tmdbSearchBtn) {
+      const keyInput = document.getElementById("tmdb-key-input");
+      const queryInput = document.getElementById("tmdb-search-input");
+      const resultsBox = document.getElementById("tmdb-results");
+
+      document.getElementById("tmdb-save-key").addEventListener("click", () => {
+        Store.setTmdbApiKey(keyInput.value);
+        showToast("TMDB API-ключ збережено!");
+      });
+
+      async function searchTmdb() {
+        const apiKey = keyInput.value.trim();
+        const query = queryInput.value.trim();
+        if (!apiKey) {
+          showToast("Введіть ваш TMDB API-ключ");
+          return;
+        }
+        if (!query) return;
+        Store.setTmdbApiKey(apiKey);
+        resultsBox.innerHTML = `<p class="section-subtitle">Пошук у TMDB...</p>`;
+
+        try {
+          const langCode = I18n.getLang() === "ru" ? "ru-RU" : I18n.getLang() === "en" ? "en-US" : "uk-UA";
+          const url = `https://api.themoviedb.org/3/search/multi?api_key=${encodeURIComponent(apiKey)}&language=${langCode}&query=${encodeURIComponent(query)}`;
+          const res = await fetch(url);
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.status_message || "Помилка TMDB API");
+
+          const items = (data.results || [])
+            .filter((item) => (item.media_type === "movie" || item.media_type === "tv") && item.poster_path)
+            .slice(0, 8);
+
+          if (items.length === 0) {
+            resultsBox.innerHTML = `<p class="comments-empty">Нічого не знайдено в TMDB</p>`;
+            return;
+          }
+
+          resultsBox.innerHTML = items
+            .map((item) => {
+              const title = item.title || item.name;
+              const year = (item.release_date || item.first_air_date || "").slice(0, 4) || "2024";
+              const poster = `https://image.tmdb.org/t/p/w500${item.poster_path}`;
+              return `
+                <div class="tmdb-result-card">
+                  <img src="${escapeHtml(poster)}" alt="${escapeHtml(title)}" loading="lazy">
+                  <div class="tmdb-result-body">
+                    <div class="tmdb-result-title">${escapeHtml(title)}</div>
+                    <div class="tmdb-result-meta">${year} • ★ ${(item.vote_average || 7.5).toFixed(1)} • ${item.media_type === "tv" ? "Серіал" : "Фільм"}</div>
+                    <button type="button" class="primary-btn" style="padding:8px 10px; font-size:0.8rem;" data-tmdb-import="${item.id}" data-tmdb-type="${item.media_type}">
+                      + Імпортувати
+                    </button>
+                  </div>
+                </div>
+              `;
+            })
+            .join("");
+
+          resultsBox.querySelectorAll("[data-tmdb-import]").forEach((btn) => {
+            btn.addEventListener("click", async () => {
+              const id = btn.dataset.tmdbImport;
+              const mediaType = btn.dataset.tmdbType;
+              btn.disabled = true;
+              btn.textContent = "Імпорт...";
+              try {
+                const detailRes = await fetch(
+                  `https://api.themoviedb.org/3/${mediaType}/${id}?api_key=${encodeURIComponent(apiKey)}&language=${langCode}&append_to_response=videos,credits`
+                );
+                const d = await detailRes.json();
+                const ytVid = (d.videos && d.videos.results || []).find(
+                  (v) => v.site === "YouTube" && (v.type === "Trailer" || v.type === "Teaser")
+                );
+                const directorObj = (d.credits && d.credits.crew || []).find((c) => c.job === "Director");
+                const castNames = (d.credits && d.credits.cast || []).slice(0, 6).map((c) => c.name);
+                const runtime = d.runtime || (d.episode_run_time && d.episode_run_time[0]) || 110;
+
+                const added = await Store.addCustomMovie({
+                  title: d.title || d.name,
+                  originalTitle: d.original_title || d.original_name || d.title || d.name,
+                  tagline: d.tagline || "",
+                  type: mediaType === "tv" ? "series" : "movie",
+                  year: Number((d.release_date || d.first_air_date || "2024").slice(0, 4)),
+                  rating: Number((d.vote_average || 8.0).toFixed(1)),
+                  quality: "4K UHD",
+                  poster: `https://image.tmdb.org/t/p/w500${d.poster_path}`,
+                  trailerUrl: ytVid ? `https://www.youtube.com/embed/${ytVid.key}` : "",
+                  genres: (d.genres || []).slice(0, 3).map((g) => g.name),
+                  durationMin: runtime,
+                  duration: mediaType === "tv" ? `${d.number_of_seasons || 1} сезонів · ~${runtime} хв` : `${Math.floor(runtime / 60)} год ${runtime % 60} хв`,
+                  director: directorObj ? directorObj.name : (d.created_by && d.created_by[0] ? d.created_by[0].name : "—"),
+                  cast: castNames,
+                  description: d.overview || ""
+                });
+
+                if (added.ok) {
+                  showToast(`«${added.movie.title}» імпортовано в Film Space!`);
+                  renderAdminView();
+                } else {
+                  showToast(added.error);
+                  btn.disabled = false;
+                  btn.textContent = "+ Імпортувати";
+                }
+              } catch (err) {
+                showToast(err.message || "Помилка імпорту з TMDB");
+                btn.disabled = false;
+                btn.textContent = "+ Імпортувати";
+              }
+            });
+          });
+        } catch (err) {
+          resultsBox.innerHTML = `<p class="comments-empty">${escapeHtml(err.message)}</p>`;
+        }
+      }
+
+      tmdbSearchBtn.addEventListener("click", searchTmdb);
+      queryInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          searchTmdb();
+        }
+      });
+    }
+  }
+
   // --- Main Render Orchestrator ---
   function render() {
     applyStaticI18n();
@@ -2258,6 +2653,7 @@
     els.catalogView.hidden = state.view !== "catalog";
     els.detailView.hidden = state.view !== "detail";
     els.profileView.hidden = state.view !== "profile";
+    if (els.adminView) els.adminView.hidden = state.view !== "admin";
 
     if (state.view === "detail" && state.activeMovieId) {
       stopHeroAutoplay();
@@ -2265,6 +2661,9 @@
     } else if (state.view === "profile") {
       stopHeroAutoplay();
       renderProfileView();
+    } else if (state.view === "admin") {
+      stopHeroAutoplay();
+      renderAdminView();
     } else {
       renderGreeting();
       renderHero();
@@ -2459,6 +2858,49 @@
   els.heroSection.addEventListener("mouseleave", startHeroAutoplay);
 
   window.addEventListener("hashchange", syncFromHash);
+
+  // --- PWA Install & Service Worker ---
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    });
+  }
+
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    if (els.pwaInstallBtn) els.pwaInstallBtn.hidden = false;
+  });
+
+  window.addEventListener("appinstalled", () => {
+    deferredInstallPrompt = null;
+    if (els.pwaInstallBtn) els.pwaInstallBtn.hidden = true;
+    showToast("Film Space встановлено як додаток!");
+  });
+
+  if (els.pwaInstallBtn) {
+    if (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) {
+      els.pwaInstallBtn.hidden = true;
+    }
+    els.pwaInstallBtn.addEventListener("click", async () => {
+      if (deferredInstallPrompt) {
+        deferredInstallPrompt.prompt();
+        await deferredInstallPrompt.userChoice;
+        deferredInstallPrompt = null;
+        return;
+      }
+      const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+      showToast(
+        isIos
+          ? "На iPhone/iPad: натисніть «Поділитися» → «На екран «Домой»»"
+          : "У меню браузера натисніть «Встановити Film Space» (іконка в адресному рядку)"
+      );
+    });
+  }
+
+  if (els.footerAdminBtn) {
+    els.footerAdminBtn.addEventListener("click", navigateToAdmin);
+  }
 
   // --- Cloud Sync & Boot ---
   if (Store.onSync) {

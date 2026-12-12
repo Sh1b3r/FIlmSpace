@@ -1,0 +1,12 @@
+{
+  "appId": "com.filmspace.cinema",
+  "appName": "Film Space",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#0b1021",
+    "allowMixedContent": false
+  }
+}
