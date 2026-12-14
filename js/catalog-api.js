@@ -2,33 +2,73 @@
   const CINEMETA_BASE = "https://v3-cinemeta.strem.io";
   const CACHE_STORAGE_KEY = "filmspace_global_cache_v1";
   const TRANSLATION_CACHE_KEY = "filmspace_global_tr_v1";
-  const MAX_PERSISTED_ITEMS = 60;
-  const MAX_TRANSLATION_ITEMS = 60;
+  const MAX_PERSISTED_ITEMS = 80;
+  const MAX_TRANSLATION_ITEMS = 80;
+  const MAX_MEMORY_ITEMS = 400;
+  const MAX_FEED_CACHE = 80;
 
-  // Map English IMDb/Cinemeta genres -> canonical Ukrainian keys used by FilmSpace
-  const EN_TO_UK_GENRE = {
-    "Action": "Бойовик",
-    "Adventure": "Пригоди",
-    "Animation": "Мультфільм",
-    "Biography": "Біографія",
-    "Comedy": "Комедія",
-    "Crime": "Кримінал",
-    "Documentary": "Документальний",
-    "Drama": "Драма",
-    "Family": "Сімейний",
-    "Fantasy": "Фентезі",
-    "History": "Історія",
-    "Horror": "Жахи",
-    "Music": "Музика",
-    "Musical": "Музика",
-    "Mystery": "Детектив",
-    "Romance": "Мелодрама",
-    "Sci-Fi": "Фантастика",
-    "Science Fiction": "Фантастика",
-    "Sport": "Спорт",
-    "Thriller": "Трилер",
-    "War": "Військовий",
-    "Western": "Вестерн"
+  // Map EN / RU / UK genre labels -> canonical Ukrainian keys used by FilmSpace
+  const GENRE_ALIAS_TO_UK = {
+    action: "Бойовик",
+    "action & adventure": "Бойовик",
+    "боевик": "Бойовик",
+    "бойовик": "Бойовик",
+    adventure: "Пригоди",
+    "приключения": "Пригоди",
+    "пригоди": "Пригоди",
+    animation: "Мультфільм",
+    "мультфильм": "Мультфільм",
+    "мультфільм": "Мультфільм",
+    "анімація": "Мультфільм",
+    biography: "Біографія",
+    "биография": "Біографія",
+    "біографія": "Біографія",
+    comedy: "Комедія",
+    "комедия": "Комедія",
+    "комедія": "Комедія",
+    crime: "Кримінал",
+    "криминал": "Кримінал",
+    "кримінал": "Кримінал",
+    documentary: "Документальний",
+    "документальный": "Документальний",
+    "документальний": "Документальний",
+    drama: "Драма",
+    "драма": "Драма",
+    family: "Сімейний",
+    "семейный": "Сімейний",
+    "сімейний": "Сімейний",
+    fantasy: "Фентезі",
+    "фэнтези": "Фентезі",
+    "фентезі": "Фентезі",
+    history: "Історія",
+    "история": "Історія",
+    "історія": "Історія",
+    horror: "Жахи",
+    "ужасы": "Жахи",
+    "жахи": "Жахи",
+    music: "Музика",
+    musical: "Музика",
+    "музыка": "Музика",
+    "музика": "Музика",
+    mystery: "Детектив",
+    "детектив": "Детектив",
+    romance: "Мелодрама",
+    "мелодрама": "Мелодрама",
+    "sci-fi": "Фантастика",
+    "science fiction": "Фантастика",
+    "sci-fi & fantasy": "Фантастика",
+    "фантастика": "Фантастика",
+    sport: "Спорт",
+    "спорт": "Спорт",
+    thriller: "Трилер",
+    "триллер": "Трилер",
+    "трилер": "Трилер",
+    war: "Військовий",
+    "war & politics": "Військовий",
+    "военный": "Військовий",
+    "військовий": "Військовий",
+    western: "Вестерн",
+    "вестерн": "Вестерн"
   };
 
   const UK_TO_CINEMETA_GENRE = {
@@ -54,7 +94,6 @@
     "Вестерн": "Western"
   };
 
-  // Fallback poster data URI (cosmic FilmSpace card)
   const FALLBACK_POSTER =
     "data:image/svg+xml;charset=UTF-8," +
     encodeURIComponent(
@@ -72,7 +111,6 @@
       </svg>`
     );
 
-  // In-memory maps
   const itemCache = new Map();
   const fullMetaLoaded = new Set();
   const inFlightRequests = new Map();
@@ -86,10 +124,41 @@
     }
   }
 
-  // Hydrate persisted summaries from localStorage (so Watchlist / History / Profile remember global tt... titles)
+  function setBoundedMap(map, key, value, maxSize) {
+    if (map.has(key)) map.delete(key);
+    map.set(key, value);
+    if (map.size > maxSize) {
+      const oldestKey = map.keys().next().value;
+      if (oldestKey !== undefined) map.delete(oldestKey);
+    }
+  }
+
+  function getPinnedGlobalIds() {
+    const pinned = new Set();
+    const Store = window.FilmSpaceStore;
+    if (!Store) return pinned;
+    try {
+      (Store.getWatchlist() || []).forEach((id) => pinned.add(id));
+      (Store.getWatched() || []).forEach((id) => pinned.add(id));
+      (Store.getHistory() || []).forEach((h) => h && h.id && pinned.add(h.id));
+      Object.keys(Store.getUserRatings() || {}).forEach((id) => pinned.add(id));
+      Object.keys(Store.getAllSeriesProgress() || {}).forEach((id) => pinned.add(id));
+    } catch {
+      // ignore
+    }
+    return pinned;
+  }
+
+  // Hydrate persisted summaries from localStorage
   const persisted = safeParseJson(localStorage.getItem(CACHE_STORAGE_KEY), {});
   Object.values(persisted).forEach((m) => {
-    if (m && m.id) itemCache.set(m.id, m);
+    if (m && m.id) {
+      // Backfill immutable English source fields for older persisted records
+      if (m.originalDescription === undefined) m.originalDescription = m.description || "";
+      if (m.originalCountry === undefined) m.originalCountry = m.country || "—";
+      if (m.originalAwards === undefined) m.originalAwards = m.awards || "";
+      itemCache.set(m.id, m);
+    }
   });
 
   const translationCache = safeParseJson(localStorage.getItem(TRANSLATION_CACHE_KEY), {});
@@ -98,8 +167,14 @@
     if (!movie || !movie.id) return;
     try {
       const stored = safeParseJson(localStorage.getItem(CACHE_STORAGE_KEY), {});
-      // Store compact version (without huge episode arrays if over limit)
-      const compact = { ...movie };
+      const compact = {
+        ...movie,
+        // Always persist canonical immutable English fields (translations live in TRANSLATION_CACHE_KEY)
+        title: movie.originalTitle || movie.title,
+        description: movie.originalDescription !== undefined ? movie.originalDescription : movie.description || "",
+        country: movie.originalCountry !== undefined ? movie.originalCountry : movie.country || "—",
+        awards: movie.originalAwards !== undefined ? movie.originalAwards : movie.awards || ""
+      };
       if (Array.isArray(compact.seasons) && compact.seasons.length > 0) {
         compact.seasonsCount = compact.seasons.length;
         compact.seasons = compact.seasons.slice(0, 12).map((s) => ({
@@ -107,15 +182,19 @@
           episodes: (s.episodes || []).slice(0, 30).map((ep) => ({
             number: ep.number,
             title: ep.title,
-            duration: ep.duration,
+            durationMin: ep.durationMin || movie.durationMin || 45,
             url: ep.url
           }))
         }));
       }
       stored[movie.id] = compact;
+
       const keys = Object.keys(stored);
       if (keys.length > MAX_PERSISTED_ITEMS) {
-        keys.slice(0, keys.length - MAX_PERSISTED_ITEMS).forEach((k) => delete stored[k]);
+        const pinned = getPinnedGlobalIds();
+        const evictable = keys.filter((k) => k !== movie.id && !pinned.has(k));
+        const toDrop = keys.length - MAX_PERSISTED_ITEMS;
+        evictable.slice(0, toDrop).forEach((k) => delete stored[k]);
       }
       localStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify(stored));
     } catch {
@@ -165,30 +244,32 @@
     return isSeriesType ? 48 : 112;
   }
 
-  function formatDuration(minutes, isSeriesType, seasonsCount) {
-    const lang = window.FilmSpaceI18n ? window.FilmSpaceI18n.getLang() : "uk";
+  function formatDuration(minutes, isSeriesType, seasonsCount, langOverride) {
+    const lang = langOverride || (window.FilmSpaceI18n ? window.FilmSpaceI18n.getLang() : "uk");
+    const minsNum = Number(minutes) || (isSeriesType ? 48 : 112);
     if (isSeriesType && seasonsCount > 0) {
-      if (lang === "en") return `${seasonsCount} ${seasonsCount === 1 ? "season" : "seasons"} · ~${minutes}m`;
-      if (lang === "ru") return `${seasonsCount} сез. · ~${minutes} мин`;
-      return `${seasonsCount} сез. · ~${minutes} хв`;
+      if (lang === "en") return `${seasonsCount} ${seasonsCount === 1 ? "season" : "seasons"} · ~${minsNum}m`;
+      if (lang === "ru") return `${seasonsCount} сез. · ~${minsNum} мин`;
+      return `${seasonsCount} сез. · ~${minsNum} хв`;
     }
-    const hrs = Math.floor(minutes / 60);
-    const mins = minutes % 60;
+    const hrs = Math.floor(minsNum / 60);
+    const mins = minsNum % 60;
     if (hrs > 0) {
       if (lang === "en") return mins ? `${hrs}h ${mins}m` : `${hrs}h`;
       if (lang === "ru") return mins ? `${hrs} ч ${mins} мин` : `${hrs} ч`;
       return mins ? `${hrs} год ${mins} хв` : `${hrs} год`;
     }
-    if (lang === "en") return `${minutes}m`;
-    if (lang === "ru") return `${minutes} мин`;
-    return `${minutes} хв`;
+    if (lang === "en") return `${minsNum}m`;
+    if (lang === "ru") return `${minsNum} мин`;
+    return `${minsNum} хв`;
   }
 
   function mapGenres(rawGenres) {
     const arr = Array.isArray(rawGenres) ? rawGenres : [];
     const mapped = [];
     arr.forEach((g) => {
-      const uk = EN_TO_UK_GENRE[String(g || "").trim()] || null;
+      const key = String(g || "").trim().toLowerCase();
+      const uk = GENRE_ALIAS_TO_UK[key] || null;
       if (uk && !mapped.includes(uk)) mapped.push(uk);
     });
     return mapped.length ? mapped : ["Драма"];
@@ -213,7 +294,9 @@
       if (!yt || seen.has(yt)) return;
       seen.add(yt);
       sources.push({
-        label: idx === 0 ? "Офіційний трейлер" : `Трейлер #${idx + 1}`,
+        labelKey: idx === 0 ? "trailerOfficial" : "trailerNum",
+        labelIdx: idx + 1,
+        label: idx === 0 ? "Trailer" : `Trailer #${idx + 1}`,
         voice: "YouTube HD",
         url: `https://www.youtube.com/embed/${encodeURIComponent(yt)}`
       });
@@ -225,16 +308,17 @@
       if (!yt || seen.has(yt)) return;
       seen.add(yt);
       sources.push({
-        label: st.title || "Трейлер",
+        labelKey: "trailerOfficial",
+        label: st.title || "Trailer",
         voice: "YouTube HD",
         url: `https://www.youtube.com/embed/${encodeURIComponent(yt)}`
       });
     });
 
     if (sources.length === 0) {
-      // Safe placeholder flag — UI will show a clean trailer search button instead of broken iframe
       sources.push({
-        label: "Трейлер",
+        labelKey: "trailerOfficial",
+        label: "Trailer",
         voice: "YouTube",
         url: "",
         searchQuery: `${title} ${year} official trailer`
@@ -256,7 +340,7 @@
       bySeason.get(sNum).push({
         number: eNum,
         title: v.name || v.title || `Episode ${eNum}`,
-        duration: `${durationMin} хв`,
+        durationMin,
         overview: v.overview || v.description || "",
         released: v.firstAired || v.released || "",
         rating: v.rating ? String(v.rating) : "",
@@ -274,7 +358,7 @@
   }
 
   function normalizeMeta(raw, fallbackType = "movie", isFullMeta = false) {
-    if (!raw || !raw.id) return null;
+    if (!raw || (!raw.id && !raw.imdb_id)) return null;
     const id = String(raw.imdb_id || raw.id);
     if (!/^tt\d+$/.test(id)) return null;
 
@@ -284,21 +368,31 @@
     const originalTitle = String(raw.name || (existing && existing.originalTitle) || "Untitled").trim();
     const year = parseYear(raw.releaseInfo || raw.year || (existing && existing.year));
     const ratingNum = parseFloat(raw.imdbRating);
-    const rating = Number.isFinite(ratingNum) && ratingNum > 0 ? Math.min(10, Math.max(1, ratingNum)) : (existing ? existing.rating : 7.2);
+    const rating =
+      Number.isFinite(ratingNum) && ratingNum > 0
+        ? Math.min(10, Math.max(1, ratingNum))
+        : existing
+        ? existing.rating
+        : 7.2;
     const popRaw = Number(raw.popularity) || (raw.popularities && Number(raw.popularities.moviedb)) || 0;
     const votes = Math.max(120, Math.round(popRaw * 40) || Math.round(rating * 350));
     const durationMin = parseRuntimeMinutes(raw.runtime, isSeriesType);
     const genres = mapGenres(raw.genres || raw.genre);
-    const sources = isFullMeta || (raw.trailers && raw.trailers.length)
-      ? buildSources(raw, originalTitle, year)
-      : (existing && existing.sources && existing.sources.length ? existing.sources : buildSources(raw, originalTitle, year));
+    const sources =
+      isFullMeta || (raw.trailers && raw.trailers.length)
+        ? buildSources(raw, originalTitle, year)
+        : existing && existing.sources && existing.sources.length
+        ? existing.sources
+        : buildSources(raw, originalTitle, year);
 
     const firstTrailerUrl = sources[0] ? sources[0].url : "";
-    let seasons = isFullMeta && isSeriesType
-      ? buildSeasons(raw, firstTrailerUrl, durationMin)
-      : (existing && Array.isArray(existing.seasons) ? existing.seasons : []);
+    const seasons =
+      isFullMeta && isSeriesType
+        ? buildSeasons(raw, firstTrailerUrl, durationMin)
+        : existing && Array.isArray(existing.seasons)
+        ? existing.seasons
+        : [];
 
-    // Keep series recognizable even before full meta is loaded
     const seasonsCount = seasons.length || (existing && existing.seasonsCount) || 0;
     const directorList = Array.isArray(raw.director)
       ? raw.director.filter(Boolean)
@@ -309,6 +403,10 @@
       : [];
     const castList = Array.isArray(raw.cast) ? raw.cast.filter(Boolean).slice(0, 12) : (existing && existing.cast) || [];
 
+    const originalDescription = raw.description || (existing && existing.originalDescription) || "";
+    const originalCountry = raw.country || (existing && existing.originalCountry) || "—";
+    const originalAwards = raw.awards || (existing && existing.originalAwards) || "";
+
     const movie = {
       id,
       imdbId: id,
@@ -317,6 +415,9 @@
       type,
       title: originalTitle,
       originalTitle,
+      originalDescription,
+      originalCountry,
+      originalAwards,
       year,
       releaseInfo: String(raw.releaseInfo || year),
       rating,
@@ -325,31 +426,26 @@
       ageRating: genres.includes("Жахи") ? "18+" : genres.includes("Сімейний") || genres.includes("Мультфільм") ? "6+" : "16+",
       duration: formatDuration(durationMin, isSeriesType, seasonsCount),
       durationMin,
-      country: raw.country || (existing && existing.country) || "—",
+      country: originalCountry,
       director: directorList.length ? directorList.join(", ") : (existing && existing.director) || "—",
-      budget: raw.awards ? "🏆 IMDb" : (existing && existing.budget) || "IMDb Global",
-      awards: raw.awards || (existing && existing.awards) || "",
+      budget: originalAwards ? "🏆 IMDb" : (existing && existing.budget) || "IMDb Global",
+      awards: originalAwards,
       tagline: "",
       genres,
       cast: castList,
       poster: upgradePosterUrl(raw.poster, id, false),
       posterHd: upgradePosterUrl(raw.poster, id, true),
       backdrop: raw.background || `https://images.metahub.space/background/medium/${id}/img`,
-      description: raw.description || (existing && existing.description) || "",
+      description: originalDescription,
       isNew: year >= 2024,
       featured: false,
       sources,
       seasons,
       seasonsCount,
-      similar: (existing && existing.similar) || [],
-      initialComments: []
+      similar: (existing && existing.similar) || []
     };
 
-    // Apply any already-cached translation for current lang
-    const lang = window.FilmSpaceI18n ? window.FilmSpaceI18n.getLang() : "uk";
-    applyCachedTranslation(movie, lang);
-
-    itemCache.set(id, movie);
+    setBoundedMap(itemCache, id, movie, MAX_MEMORY_ITEMS);
     if (isFullMeta) {
       fullMetaLoaded.add(id);
       persistCacheItem(movie);
@@ -357,31 +453,60 @@
     return movie;
   }
 
-  function applyCachedTranslation(movie, lang) {
-    if (!movie || !lang || lang === "en") return false;
-    const key = `${movie.id}:${lang}`;
-    const tr = translationCache[key];
-    if (!tr) return false;
-    if (tr.title) movie.title = tr.title;
-    if (tr.description) movie.description = tr.description;
-    if (tr.country) movie.country = tr.country;
-    if (tr.awards) movie.awards = tr.awards;
-    return true;
+  // Non-destructive localization view (never mutates itemCache!)
+  function localizeGlobalMovie(movie, lang) {
+    if (!movie || !movie.isGlobal) return movie;
+    const I18n = window.FilmSpaceI18n;
+    const activeLang = lang || (I18n ? I18n.getLang() : "uk");
+    const tr = activeLang !== "en" ? translationCache[`${movie.id}:${activeLang}`] : null;
+    const duration = formatDuration(
+      movie.durationMin,
+      movie.type === "series",
+      (movie.seasons && movie.seasons.length) || movie.seasonsCount || 0,
+      activeLang
+    );
+
+    const localizedSources = (movie.sources || []).map((s) => {
+      if (!I18n || !s.labelKey) return s;
+      return { ...s, label: I18n.t(s.labelKey, { n: s.labelIdx || 1 }) };
+    });
+
+    const localizedSeasons = (movie.seasons || []).map((season) => ({
+      ...season,
+      episodes: (season.episodes || []).map((ep) => ({
+        ...ep,
+        duration: I18n
+          ? I18n.t("minutesShort", { n: ep.durationMin || movie.durationMin || 45 })
+          : `${ep.durationMin || movie.durationMin || 45}m`
+      }))
+    }));
+
+    return {
+      ...movie,
+      title: (tr && tr.title) || movie.originalTitle || movie.title,
+      description: (tr && tr.description) || movie.originalDescription || movie.description || "",
+      country: (tr && tr.country) || movie.originalCountry || movie.country || "—",
+      awards: (tr && tr.awards) || movie.originalAwards || movie.awards || "",
+      duration,
+      sources: localizedSources,
+      seasons: localizedSeasons
+    };
   }
 
   async function translateMovie(movie, lang) {
     if (!movie || !movie.isGlobal || !lang || lang === "en") return movie;
-    if (applyCachedTranslation(movie, lang)) return movie;
+    const cacheKey = `${movie.id}:${lang}`;
+    if (translationCache[cacheKey]) return movie;
 
     const tl = lang === "ru" ? "ru" : "uk";
+    // Always translate from immutable English source fields!
     const parts = [
-      movie.originalTitle || "",
-      movie.description || "",
-      movie.country && movie.country !== "—" ? movie.country : "",
-      movie.awards || ""
+      movie.originalTitle || movie.title || "",
+      movie.originalDescription || "",
+      movie.originalCountry && movie.originalCountry !== "—" ? movie.originalCountry : "",
+      movie.originalAwards || ""
     ];
-    const hasText = parts.some((p) => p.trim().length > 0);
-    if (!hasText) return movie;
+    if (!parts.some((p) => p.trim().length > 0)) return movie;
 
     const sep = "\n§§§\n";
     const joined = parts.join(sep);
@@ -391,16 +516,13 @@
       if (!Array.isArray(data) || !Array.isArray(data[0])) return movie;
       const fullTranslated = data[0].map((seg) => (seg && seg[0] ? seg[0] : "")).join("");
       const split = fullTranslated.split(/\s*§§§\s*/);
-      const tr = {
+      translationCache[cacheKey] = {
         title: (split[0] || "").trim() || movie.originalTitle,
-        description: (split[1] || "").trim() || movie.description,
-        country: (split[2] || "").trim() || movie.country,
-        awards: (split[3] || "").trim() || movie.awards
+        description: (split[1] || "").trim() || movie.originalDescription,
+        country: (split[2] || "").trim() || movie.originalCountry,
+        awards: (split[3] || "").trim() || movie.originalAwards
       };
-      translationCache[`${movie.id}:${lang}`] = tr;
       persistTranslations();
-      applyCachedTranslation(movie, lang);
-      persistCacheItem(movie);
     } catch {
       // Keep original English gracefully
     }
@@ -450,7 +572,6 @@
         requests.push({ type: "series", url: getCatalogUrl("series", "year", { genre: "2026", skip }) });
       }
     } else {
-      // Default catalog tab: mix popular movies + popular series
       requests.push({ type: "movie", url: getCatalogUrl("movie", "top", { genre: cinemetaGenre, skip }) });
       requests.push({ type: "series", url: getCatalogUrl("series", "top", { genre: cinemetaGenre, skip }) });
     }
@@ -463,7 +584,6 @@
       .filter((s) => s.status === "fulfilled")
       .map((s) => s.value.metas.map((m) => normalizeMeta(m, s.value.type, false)).filter(Boolean));
 
-    // Interleave results so movies and series appear nicely balanced
     const merged = [];
     const seen = new Set();
     const maxLen = Math.max(0, ...lists.map((l) => l.length));
@@ -481,7 +601,7 @@
       items: merged,
       hasMore: lists.some((l) => l.length >= 20)
     };
-    feedMemoryCache.set(cacheKey, result);
+    setBoundedMap(feedMemoryCache, cacheKey, result, MAX_FEED_CACHE);
     return result;
   }
 
@@ -499,12 +619,14 @@
       fetchJson(getCatalogUrl("series", "top", { search: q }))
     ]);
 
-    const movies = movRes.status === "fulfilled"
-      ? (movRes.value.metas || []).map((m) => normalizeMeta(m, "movie", false)).filter(Boolean)
-      : [];
-    const series = serRes.status === "fulfilled"
-      ? (serRes.value.metas || []).map((m) => normalizeMeta(m, "series", false)).filter(Boolean)
-      : [];
+    const movies =
+      movRes.status === "fulfilled"
+        ? (movRes.value.metas || []).map((m) => normalizeMeta(m, "movie", false)).filter(Boolean)
+        : [];
+    const series =
+      serRes.status === "fulfilled"
+        ? (serRes.value.metas || []).map((m) => normalizeMeta(m, "series", false)).filter(Boolean)
+        : [];
 
     const merged = [];
     const seen = new Set();
@@ -520,7 +642,7 @@
       }
     }
 
-    feedMemoryCache.set(cacheKey, merged);
+    setBoundedMap(feedMemoryCache, cacheKey, merged, MAX_FEED_CACHE);
     return merged;
   }
 
@@ -547,19 +669,27 @@
     return cached || null;
   }
 
+  function createGlobalItem(raw, fallbackType = "movie") {
+    return normalizeMeta(raw, fallbackType, false);
+  }
+
   function getCachedById(id) {
     return itemCache.get(id) || null;
   }
 
   function rememberItem(movie) {
-    if (!movie || !movie.id) return;
-    itemCache.set(movie.id, movie);
+    if (!movie || !movie.id || !movie.isGlobal) return;
+    setBoundedMap(itemCache, movie.id, movie, MAX_MEMORY_ITEMS);
     persistCacheItem(movie);
   }
 
   window.FilmSpaceCatalogAPI = {
     FALLBACK_POSTER,
     UK_TO_CINEMETA_GENRE,
+    mapGenres,
+    formatDuration,
+    createGlobalItem,
+    localizeGlobalMovie,
     fetchFeed,
     searchGlobal,
     fetchFullMeta,

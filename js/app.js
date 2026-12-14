@@ -54,6 +54,13 @@
   let rouletteWinnerId = null;
   let rouletteTimer = null;
   let deferredInstallPrompt = null;
+  let lastHandledHash = null;
+  let activeModalEl = null;
+  let modalReturnFocusEl = null;
+  let gridDebounceTimer = null;
+  let localDupIndex = null;
+  let localDupCount = -1;
+  const hydratingMissingIds = new Set();
   const greetingPhraseIdx = Math.floor(Math.random() * 4);
 
   // DOM refs
@@ -129,35 +136,101 @@
     document.body.classList.toggle("no-stars", prefs.stars === false);
   }
 
+  function getFocusableIn(container) {
+    if (!container) return [];
+    return Array.from(
+      container.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')
+    ).filter((el) => !el.hidden && el.offsetParent !== null);
+  }
+
+  function openModal(modalEl) {
+    if (!modalEl) return;
+    if (!activeModalEl) {
+      modalReturnFocusEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
+    activeModalEl = modalEl;
+    modalEl.hidden = false;
+    document.body.classList.add("modal-open");
+    requestAnimationFrame(() => {
+      const focusable = getFocusableIn(modalEl);
+      if (focusable[0]) focusable[0].focus();
+    });
+  }
+
+  function closeModal(modalEl) {
+    if (!modalEl || modalEl.hidden) return;
+    modalEl.hidden = true;
+    const stillOpen = [els.trailerModal, els.rouletteModal, els.posterLightbox].find((m) => m && !m.hidden);
+    activeModalEl = stillOpen || null;
+    if (!activeModalEl) {
+      document.body.classList.remove("modal-open");
+      if (modalReturnFocusEl && modalReturnFocusEl.isConnected) {
+        modalReturnFocusEl.focus();
+      }
+      modalReturnFocusEl = null;
+    }
+  }
+
   function openPosterLightbox(movie) {
     if (!movie || !els.posterLightbox) return;
     els.lightboxTitle.textContent = movie.title;
     els.lightboxSub.textContent = `${movie.originalTitle} • ${movie.year} • ${movie.quality}`;
+    els.lightboxImg.dataset.poster = "1";
+    els.lightboxImg.dataset.fallbackPoster = movie.poster || "";
     els.lightboxImg.src = movie.posterHd || movie.poster;
-    els.lightboxImg.onerror = () => {
-      if (els.lightboxImg.src !== movie.poster) {
-        els.lightboxImg.src = movie.poster;
-      } else if (CatalogAPI) {
-        els.lightboxImg.src = CatalogAPI.FALLBACK_POSTER;
-      }
-    };
     els.lightboxImg.alt = movie.title;
-    els.posterLightbox.hidden = false;
+    openModal(els.posterLightbox);
   }
 
   function closePosterLightbox() {
-    if (!els.posterLightbox) return;
-    els.posterLightbox.hidden = true;
+    closeModal(els.posterLightbox);
   }
+
+  // Centralized capturing fallback for ALL poster images (no inline onerror attributes!)
+  document.addEventListener(
+    "error",
+    (e) => {
+      const img = e.target;
+      if (!(img instanceof HTMLImageElement) || !img.dataset.poster) return;
+      if (img.dataset.fallbackPoster && img.src !== img.dataset.fallbackPoster) {
+        const next = img.dataset.fallbackPoster;
+        img.dataset.fallbackPoster = "";
+        img.src = next;
+        return;
+      }
+      if (CatalogAPI && img.src !== CatalogAPI.FALLBACK_POSTER) {
+        img.src = CatalogAPI.FALLBACK_POSTER;
+      }
+    },
+    true
+  );
 
   // --- Utilities ---
   function escapeHtml(str) {
-    return String(str ?? "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
+    return I18n && I18n.escapeHtml
+      ? I18n.escapeHtml(str)
+      : String(str ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+  }
+
+  function appendQueryParams(url, params) {
+    if (!url) return "";
+    return `${url}${url.includes("?") ? "&" : "?"}${params}`;
+  }
+
+  function sanitizeHttpUrl(rawUrl) {
+    const u = String(rawUrl || "").trim();
+    if (!u) return "";
+    try {
+      const parsed = new URL(u);
+      return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.href : "";
+    } catch {
+      return "";
+    }
   }
 
   function getInitials(name) {
@@ -200,18 +273,58 @@
       .trim();
   }
 
+  function ensureLocalDupIndex() {
+    const local = getLocalMovies();
+    if (localDupIndex && localDupCount === local.length) return localDupIndex;
+    const byImdb = new Map();
+    const byTitle = new Map();
+    local.forEach((m) => {
+      if (m.imdbId) byImdb.set(m.imdbId, m);
+      const key = normalizeTitleKey(m.originalTitle || m.title);
+      if (key) {
+        if (!byTitle.has(key)) byTitle.set(key, []);
+        byTitle.get(key).push(m);
+      }
+    });
+    localDupIndex = { byImdb, byTitle };
+    localDupCount = local.length;
+    return localDupIndex;
+  }
+
   function findLocalDuplicate(globalItem) {
     if (!globalItem) return null;
-    const local = getLocalMovies();
+    const idx = ensureLocalDupIndex();
+    if (idx.byImdb.has(globalItem.id)) return idx.byImdb.get(globalItem.id);
     const gOrig = normalizeTitleKey(globalItem.originalTitle || globalItem.title);
-    return (
-      local.find((m) => {
-        if (m.imdbId && m.imdbId === globalItem.id) return true;
-        const mOrig = normalizeTitleKey(m.originalTitle || m.title);
-        if (!mOrig || mOrig !== gOrig) return false;
-        return Math.abs((m.year || 0) - (globalItem.year || 0)) <= 1;
-      }) || null
+    const candidates = idx.byTitle.get(gOrig);
+    if (!candidates) return null;
+    return candidates.find((m) => Math.abs((m.year || 0) - (globalItem.year || 0)) <= 1) || null;
+  }
+
+  // Lazily hydrate any saved global tt... IDs missing from cache (e.g., cross-device Supabase sync)
+  function hydrateMissingGlobalIds(ids) {
+    if (!CatalogAPI || !Array.isArray(ids)) return;
+    const missing = ids.filter(
+      (id) => CatalogAPI.isGlobalId(id) && !getRawMovieById(id) && !hydratingMissingIds.has(id)
     );
+    if (!missing.length) return;
+    missing.slice(0, 12).forEach((id) => hydratingMissingIds.add(id));
+    Promise.allSettled(missing.slice(0, 12).map((id) => CatalogAPI.fetchFullMeta(id))).then((results) => {
+      let loadedAny = false;
+      results.forEach((r, idx) => {
+        hydratingMissingIds.delete(missing[idx]);
+        if (r.status === "fulfilled" && r.value) {
+          CatalogAPI.rememberItem(r.value);
+          loadedAny = true;
+        }
+      });
+      if (!loadedAny) return;
+      if (state.view === "profile") renderProfileView();
+      else if (state.view === "catalog") {
+        renderContinueWatching();
+        if (state.tab === "watchlist" || state.tab === "history") renderCatalogGrid(true);
+      }
+    });
   }
 
   function getAllMovies() {
@@ -258,7 +371,7 @@
   }
 
   function posterFallbackAttr() {
-    return CatalogAPI ? ` onerror="this.onerror=null;this.src='${CatalogAPI.FALLBACK_POSTER}'"` : "";
+    return ' data-poster="1"';
   }
 
   function getEffectiveRating(movie) {
@@ -366,6 +479,8 @@
     if (footerTag) footerTag.textContent = t("footerTagline");
     const footerCopy = document.querySelector(".footer-copy");
     if (footerCopy) footerCopy.textContent = t("footerCopy");
+    if (els.pwaInstallBtn) els.pwaInstallBtn.textContent = t("footerInstallApp");
+    if (els.footerAdminBtn) els.footerAdminBtn.textContent = t("footerAdminPanel");
   }
 
   // --- Gemini-style Greeting Banner ---
@@ -437,7 +552,7 @@
           <div class="user-menu-email">${escapeHtml(user.email)}</div>
         </div>
         <button type="button" role="menuitem" data-user-action="profile">${escapeHtml(t("menuProfile"))}</button>
-        <button type="button" role="menuitem" data-user-action="admin">🎬 Адмін-панель</button>
+        <button type="button" role="menuitem" data-user-action="admin">${escapeHtml(t("menuAdmin"))}</button>
         <button type="button" role="menuitem" data-user-action="avatar">${escapeHtml(avatarUrl ? t("menuChangeAvatar") : t("menuAddAvatar"))}</button>
         ${avatarUrl ? `<button type="button" role="menuitem" data-user-action="remove-avatar">${escapeHtml(t("menuRemoveAvatar"))}</button>` : ""}
         <button type="button" role="menuitem" data-user-action="watchlist">${escapeHtml(t("menuWatchlist"))}</button>
@@ -498,16 +613,36 @@
     els.watchlistBadge.hidden = count === 0;
   }
 
-  // --- Navigation & Routing ---
-  function navigateToTab(tab) {
+  // --- Navigation & Routing (single-pass, zero duplicate hashchange re-renders) ---
+  function setAppHash(hashStr) {
+    const normalized = hashStr.startsWith("#") ? hashStr : `#${hashStr}`;
+    lastHandledHash = normalized;
+    if (window.location.hash !== normalized) {
+      window.location.hash = normalized;
+    }
+  }
+
+  function refreshCatalogSections({ skipGlobalTrigger = false, includeCollections = false } = {}) {
+    renderGreeting();
+    renderHero();
+    renderContinueWatching();
+    if (includeCollections) renderCollections();
+    renderCatalogGrid(skipGlobalTrigger);
+  }
+
+  function navigateToCatalog(tab = "catalog") {
     state.view = "catalog";
     state.tab = tab;
     state.activeMovieId = null;
     renderDetailView._fetchedFor = null;
     exitCinemaMode();
-    window.location.hash = `#${tab}`;
+    setAppHash(`#${tab}`);
     render();
     window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function navigateToTab(tab) {
+    navigateToCatalog(tab);
   }
 
   function navigateToProfile() {
@@ -515,7 +650,7 @@
     state.activeMovieId = null;
     renderDetailView._fetchedFor = null;
     exitCinemaMode();
-    window.location.hash = "#profile";
+    setAppHash("#profile");
     render();
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -525,7 +660,7 @@
     state.activeMovieId = null;
     renderDetailView._fetchedFor = null;
     exitCinemaMode();
-    window.location.hash = "#admin";
+    setAppHash("#admin");
     render();
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -602,9 +737,11 @@
     }
 
     exitCinemaMode();
+    renderDetailView._fetchedFor = null;
     Store.addToHistory(movieId);
     els.searchDropdown.hidden = true;
-    window.location.hash = `#movie/${movieId}`;
+    els.searchInput.setAttribute("aria-expanded", "false");
+    setAppHash(`#movie/${movieId}`);
     render();
 
     if (isGlobalId) {
@@ -624,12 +761,7 @@
   function filterByPerson(personName) {
     resetAllFilters();
     state.personFilter = personName;
-    state.view = "catalog";
-    state.tab = "catalog";
-    state.activeMovieId = null;
-    window.location.hash = "#catalog";
-    render();
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    navigateToCatalog("catalog");
     showToast(t("toastPersonFilter", { name: personName }));
   }
 
@@ -637,16 +769,18 @@
     resetAllFilters();
     state.genre = genreName;
     renderGenreChips();
-    state.view = "catalog";
-    state.tab = "catalog";
-    state.activeMovieId = null;
-    window.location.hash = "#catalog";
-    render();
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    navigateToCatalog("catalog");
   }
 
-  function syncFromHash() {
-    const hash = window.location.hash.replace(/^#/, "");
+  function syncFromHash(isHashChangeEvent = false) {
+    const rawHash = window.location.hash || "#catalog";
+    if (isHashChangeEvent && rawHash === lastHandledHash) return;
+    lastHandledHash = rawHash;
+
+    const hash = rawHash.replace(/^#/, "");
+    exitCinemaMode();
+    renderDetailView._fetchedFor = null;
+
     if (hash === "profile") {
       state.view = "profile";
       state.activeMovieId = null;
@@ -660,7 +794,12 @@
       return;
     }
     if (hash.startsWith("movie/")) {
-      const id = hash.slice("movie/".length);
+      let id = hash.slice("movie/".length);
+      const cachedGlobal = CatalogAPI && CatalogAPI.isGlobalId(id) ? CatalogAPI.getCachedById(id) : null;
+      if (cachedGlobal) {
+        const localDup = findLocalDuplicate(cachedGlobal);
+        if (localDup) id = localDup.id;
+      }
       const movie = getMovieById(id);
       const isGlobalId = CatalogAPI && CatalogAPI.isGlobalId(id);
       if (movie || isGlobalId) {
@@ -765,11 +904,15 @@
     container.addEventListener(
       "wheel",
       (e) => {
-        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-          e.preventDefault();
-          stopMomentum();
-          container.scrollBy({ left: e.deltaY * 1.15, behavior: "smooth" });
-        }
+        if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+        const maxScroll = container.scrollWidth - container.clientWidth;
+        if (maxScroll <= 2) return; // Don't hijack vertical page scroll when strip doesn't overflow
+        const atStart = container.scrollLeft <= 1 && e.deltaY < 0;
+        const atEnd = container.scrollLeft >= maxScroll - 1 && e.deltaY > 0;
+        if (atStart || atEnd) return; // Allow page scroll seamlessly at horizontal edges
+        e.preventDefault();
+        stopMomentum();
+        container.scrollBy({ left: e.deltaY * 1.15, behavior: "smooth" });
       },
       { passive: false }
     );
@@ -812,10 +955,17 @@
   function runHyperspaceTransition({ durationMs, fromPos, toPos, direction, onComplete }) {
     const canvas = els.hyperspaceCanvas;
     const track = els.heroSection.querySelector(".hero-track");
-    if (!canvas || !track) {
+    const reducedMotion =
+      (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) ||
+      document.body.classList.contains("no-stars");
+
+    if (!canvas || !track || reducedMotion) {
+      if (track) track.style.transform = `translate3d(-${toPos * 100}%, 0, 0)`;
       if (onComplete) onComplete();
       return;
     }
+
+    const accentRgb = (getComputedStyle(document.body).getPropertyValue("--accent-rgb") || "13, 228, 238").trim();
 
     const rect = canvas.getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -874,8 +1024,8 @@
         const grad = ctx.createLinearGradient(headX, s.y, tailX, s.y);
         if (s.isCyan) {
           grad.addColorStop(0, `rgba(255, 255, 255, ${Math.min(0.98, intensity)})`);
-          grad.addColorStop(0.28, `rgba(13, 228, 238, ${Math.min(0.9, intensity * 0.88)})`);
-          grad.addColorStop(1, "rgba(13, 228, 238, 0)");
+          grad.addColorStop(0.28, `rgba(${accentRgb}, ${Math.min(0.9, intensity * 0.88)})`);
+          grad.addColorStop(1, `rgba(${accentRgb}, 0)`);
         } else {
           grad.addColorStop(0, `rgba(255, 255, 255, ${Math.min(0.95, intensity)})`);
           grad.addColorStop(0.35, `rgba(255, 255, 255, ${Math.min(0.55, intensity * 0.55)})`);
@@ -1174,9 +1324,9 @@
   }
 
   function startHeroAutoplay() {
-    if (heroTimer) return;
+    if (heroTimer || document.hidden) return;
     heroTimer = setInterval(() => {
-      if (state.view !== "catalog" || els.heroStage.hidden || isHeroWarping) return;
+      if (document.hidden || state.view !== "catalog" || els.heroStage.hidden || isHeroWarping) return;
       stepHeroSlide(1, { hyperspace: true });
     }, 5500);
   }
@@ -1208,11 +1358,19 @@
     const items = [];
     const seen = new Set();
 
-    // 1) Series with episode progress first
+    // 1) Series with episode progress first (supports both local and global tt... series)
+    const missingIds = [];
     Object.entries(progMap).forEach(([id, prog]) => {
       const raw = getRawMovieById(id);
-      if (!raw || !isSeries(raw)) return;
-      const totalEps = raw.seasons.reduce((acc, s) => acc + s.episodes.length, 0) || 1;
+      if (!raw) {
+        missingIds.push(id);
+        return;
+      }
+      if (!isSeriesType(raw)) return;
+      const totalEps =
+        Array.isArray(raw.seasons) && raw.seasons.length
+          ? raw.seasons.reduce((acc, s) => acc + (s.episodes ? s.episodes.length : 0), 0) || 1
+          : Math.max(10, (raw.seasonsCount || 1) * 10);
       const doneEps = Math.max(1, (prog.watchedEps && prog.watchedEps.length) || 1);
       const pct = Math.min(100, Math.round((doneEps / totalEps) * 100));
       seen.add(id);
@@ -1227,7 +1385,10 @@
     history.forEach((h) => {
       if (seen.has(h.id) || watchedIds.has(h.id)) return;
       const raw = getRawMovieById(h.id);
-      if (!raw) return;
+      if (!raw) {
+        missingIds.push(h.id);
+        return;
+      }
       seen.add(h.id);
       items.push({
         movie: I18n.localizeMovie(raw),
@@ -1235,6 +1396,8 @@
         pct: 28
       });
     });
+
+    if (missingIds.length) hydrateMissingGlobalIds(missingIds);
 
     if (items.length === 0) {
       els.continueSection.hidden = true;
@@ -1252,7 +1415,7 @@
           .map(
             ({ movie, meta, pct }) => `
           <button type="button" class="continue-card" data-continue-id="${escapeHtml(movie.id)}">
-            <img src="${escapeHtml(movie.poster)}" alt="${escapeHtml(movie.title)}" loading="lazy">
+            <img src="${escapeHtml(movie.poster)}" alt="${escapeHtml(movie.title)}" loading="lazy" decoding="async" data-poster="1">
             <div class="continue-card-info">
               <div class="continue-card-title">${escapeHtml(movie.title)}</div>
               <div class="continue-card-meta">${escapeHtml(meta)}</div>
@@ -1334,10 +1497,7 @@
         }
         const cid = card.dataset.collectionId;
         state.collectionId = state.collectionId === cid ? null : cid;
-        renderGreeting();
-        renderHero();
-        renderCollections();
-        renderCatalogGrid();
+        refreshCatalogSections({ includeCollections: true });
       });
     });
 
@@ -1352,6 +1512,25 @@
   }
 
   // --- Quick Trailer Preview Modal ---
+  function setTrailerModalFrame(htmlOrUrl, isEmbed = true) {
+    const frame = els.trailerModal.querySelector(".trailer-modal-frame");
+    if (!frame) return;
+    const overlay = frame.querySelector(".trailer-modal-state");
+    if (isEmbed) {
+      if (overlay) overlay.remove();
+      els.trailerModalIframe.hidden = false;
+      els.trailerModalIframe.src = htmlOrUrl;
+    } else {
+      els.trailerModalIframe.src = "";
+      els.trailerModalIframe.hidden = true;
+      if (overlay) overlay.remove();
+      const box = document.createElement("div");
+      box.className = "trailer-modal-state";
+      box.innerHTML = htmlOrUrl;
+      frame.appendChild(box);
+    }
+  }
+
   async function openTrailerModal(movie) {
     if (!movie) return;
     let loc = I18n.localizeMovie(movie);
@@ -1364,15 +1543,19 @@
       .map((g) => I18n.translateGenre(g))
       .join(", ")}`;
 
-    // If global item hasn't fetched its YouTube trailer yet, fetch full meta first
+    openModal(els.trailerModal);
+
+    // If global item hasn't fetched its YouTube trailer yet, show crisp in-modal spinner while fetching
     if (loc.isGlobal && CatalogAPI && (!src || !src.url)) {
-      els.trailerModalIframe.src = "";
-      els.trailerModal.hidden = false;
+      setTrailerModalFrame(
+        `<div class="detail-loading-spinner" aria-hidden="true"></div><p>${escapeHtml(t("trailerLoading"))}</p>`,
+        false
+      );
       try {
         const full = await CatalogAPI.fetchFullMeta(loc.id, loc.type);
         if (full && trailerMovieId === loc.id) {
-          loc = full;
-          src = (full.sources && full.sources[0]) || null;
+          loc = I18n.localizeMovie(full);
+          src = (loc.sources && loc.sources[0]) || null;
         }
       } catch {
         // ignore
@@ -1381,18 +1564,25 @@
 
     if (trailerMovieId !== loc.id) return;
     if (src && src.url) {
-      els.trailerModalIframe.src = `${src.url}?autoplay=1&rel=0`;
-      els.trailerModal.hidden = false;
+      setTrailerModalFrame(appendQueryParams(src.url, "autoplay=1&rel=0"), true);
     } else {
-      closeTrailerModal();
       const q = encodeURIComponent(`${loc.originalTitle || loc.title} ${loc.year} official trailer`);
-      window.open(`https://www.youtube.com/results?search_query=${q}`, "_blank", "noopener");
+      const ytUrl = `https://www.youtube.com/results?search_query=${q}`;
+      setTrailerModalFrame(
+        `<div class="player-fallback-icon" aria-hidden="true">🎬</div>
+         <p>${escapeHtml(t("trailerFallbackHint"))}</p>
+         <a href="${escapeHtml(ytUrl)}" target="_blank" rel="noopener" class="primary-btn" style="text-decoration:none;">${escapeHtml(t("openYoutubeTrailerBtn"))}</a>`,
+        false
+      );
     }
   }
 
   function closeTrailerModal() {
-    els.trailerModal.hidden = true;
+    closeModal(els.trailerModal);
     els.trailerModalIframe.src = "";
+    const overlay = els.trailerModal.querySelector(".trailer-modal-state");
+    if (overlay) overlay.remove();
+    els.trailerModalIframe.hidden = false;
     trailerMovieId = null;
   }
 
@@ -1401,14 +1591,14 @@
     const movie = I18n.localizeMovie(rawMovie);
     els.rouletteBody.innerHTML = `
       <div class="roulette-poster-frame ${spinning ? "is-spinning" : ""}">
-        <img src="${escapeHtml(movie.poster)}" alt="${escapeHtml(movie.title)}">
+        <img src="${escapeHtml(movie.poster)}" alt="${escapeHtml(movie.title)}" data-poster="1">
       </div>
       <div class="roulette-result-title">${escapeHtml(movie.title)}</div>
       <div class="roulette-result-meta">
         <span class="badge badge-rating">★ ${movie.rating.toFixed(1)}</span>
         <span class="badge badge-quality">${escapeHtml(movie.quality)}</span>
         <span class="badge badge-neutral">${movie.year}</span>
-        ${isSeries(movie) ? `<span class="badge badge-neutral">${escapeHtml(t("seriesTag"))}</span>` : ""}
+        ${isSeriesType(movie) ? `<span class="badge badge-neutral">${escapeHtml(t("seriesTag"))}</span>` : ""}
       </div>
       ${
         !spinning
@@ -1422,8 +1612,9 @@
     clearTimeout(rouletteTimer);
     let pool = getFilteredMovies();
     if (pool.length < 2) pool = getAllMovies();
+    if (pool.length === 0) return;
 
-    els.rouletteModal.hidden = false;
+    openModal(els.rouletteModal);
     els.rouletteGoBtn.disabled = true;
     els.rouletteSpinAgain.disabled = true;
     els.rouletteSubtitle.textContent =
@@ -1462,7 +1653,7 @@
 
   function closeRouletteModal() {
     clearTimeout(rouletteTimer);
-    els.rouletteModal.hidden = true;
+    closeModal(els.rouletteModal);
   }
 
   // --- Movie Card HTML ---
@@ -1536,16 +1727,26 @@
 
     card.querySelector(".card-bookmark-btn").addEventListener("click", (e) => {
       e.stopPropagation();
+      if (rawMovie.isGlobal && CatalogAPI) {
+        CatalogAPI.rememberItem(rawMovie);
+      }
       const { added } = Store.toggleWatchlist(movie.id);
       updateWatchlistBadge();
       showToast(t(added ? "toastAddedWatchlist" : "toastRemovedWatchlist", { t: movie.title }));
-      if (state.view === "detail" && state.activeMovieId) {
-        renderDetailView(state.activeMovieId);
+      const bmBtn = e.currentTarget;
+      bmBtn.classList.toggle("is-saved", added);
+      bmBtn.textContent = added ? "★" : "☆";
+      bmBtn.setAttribute("aria-label", added ? t("inWatchlist") : t("addWatchlist"));
+      bmBtn.title = added ? t("inWatchlist") : t("addWatchlist");
+      updateHeroSaveButtons();
+
+      if (state.view === "catalog" && state.tab === "watchlist" && !added) {
+        card.remove();
+        const remaining = els.moviesGrid.querySelectorAll(".movie-card").length;
+        els.resultsCount.textContent = t("foundCount", { n: remaining });
+        if (remaining === 0) renderCatalogGrid(true);
       } else if (state.view === "profile") {
         renderProfileView();
-      } else {
-        renderHero();
-        renderCatalogGrid();
       }
     });
 
@@ -1569,9 +1770,7 @@
       btn.addEventListener("click", () => {
         state.genre = btn.dataset.genre;
         renderGenreChips();
-        renderGreeting();
-        renderHero();
-        renderCatalogGrid();
+        refreshCatalogSections();
       });
     });
   }
@@ -1619,10 +1818,7 @@
           state.minRating = 0;
           els.ratingSelect.value = "0";
         }
-        renderGreeting();
-        renderHero();
-        renderCollections();
-        renderCatalogGrid();
+        refreshCatalogSections({ includeCollections: true });
       });
     });
   }
@@ -1759,9 +1955,11 @@
 
     if (state.tab === "watchlist") {
       const savedIds = Store.getWatchlist();
+      hydrateMissingGlobalIds(savedIds);
       list = savedIds.map((id) => getRawMovieById(id)).filter(Boolean);
     } else if (state.tab === "history") {
       const historyItems = Store.getHistory();
+      hydrateMissingGlobalIds(historyItems.map((h) => h.id));
       list = historyItems.map((h) => getRawMovieById(h.id)).filter(Boolean);
     } else if (q) {
       // Combine instant fuzzy local matches (handles typos & wrong keyboard layout!) + live smart global IMDb search
@@ -1804,7 +2002,7 @@
     if (state.tab === "series") {
       list = list.filter((m) => isSeriesType(m));
     } else if (state.tab === "top") {
-      list = list.filter((m) => m.rating >= 7.5 || m.isGlobal);
+      list = list.filter((m) => m.rating >= 7.5);
     } else if (state.tab === "new") {
       list = list.filter((m) => m.isNew || m.year >= 2021);
     }
@@ -1943,6 +2141,9 @@
     if (movies.length === 0) {
       if (globalState.searchLoading || globalState.feedLoading) {
         els.emptyState.hidden = true;
+        els.moviesGrid.innerHTML = Array.from({ length: 8 }, () =>
+          `<div class="skeleton-card" aria-hidden="true"><div class="skeleton-poster"></div><div class="skeleton-line"></div><div class="skeleton-line short"></div></div>`
+        ).join("");
         renderLoadMoreButton();
         return;
       }
@@ -2009,12 +2210,14 @@
     if (seriesMode) {
       seriesProgress = Store.getSeriesProgress(movie.id);
       currentSeasonObj = movie.seasons.find((s) => s.number === state.activeSeason) || movie.seasons[0];
-      const epObj =
-        currentSeasonObj.episodes.find((ep) => ep.number === state.activeEpisode) || currentSeasonObj.episodes[0];
-      state.activeSeason = currentSeasonObj.number;
-      state.activeEpisode = epObj.number;
-      activePlayerUrl = epObj.url || activePlayerUrl;
-      activePlayerTitle = `${movie.title} — ${t("seasonLabel", { n: currentSeasonObj.number })}, ${t("episodeLabel", { n: epObj.number })}: ${epObj.title}`;
+      const episodes = (currentSeasonObj && Array.isArray(currentSeasonObj.episodes)) ? currentSeasonObj.episodes : [];
+      const epObj = episodes.find((ep) => ep.number === state.activeEpisode) || episodes[0] || null;
+      if (currentSeasonObj) state.activeSeason = currentSeasonObj.number;
+      if (epObj) {
+        state.activeEpisode = epObj.number;
+        activePlayerUrl = epObj.url || activePlayerUrl;
+        activePlayerTitle = `${movie.title} — ${t("seasonLabel", { n: currentSeasonObj.number })}, ${t("episodeLabel", { n: epObj.number })}: ${epObj.title}`;
+      }
     }
 
     const ytSearchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
@@ -2046,19 +2249,19 @@
       <div class="detail-hero">
         <div class="detail-poster-col">
           <div class="preview-poster is-zoomable" id="detail-poster-zoom" role="button" tabindex="0" aria-label="${escapeHtml(t("zoomPosterHint"))}">
-            <img src="${escapeHtml(detailPosterSrc)}" alt="${escapeHtml(movie.title)}"${posterFallbackAttr()}>
+            <img src="${escapeHtml(detailPosterSrc)}" alt="${escapeHtml(movie.title)}" data-poster="1" data-fallback-poster="${escapeHtml(movie.poster)}">
             <span class="poster-zoom-badge">${escapeHtml(t("zoomPosterHint"))}</span>
           </div>
 
           <div class="rating-box">
             <div class="rating-box-top">
-              <span class="rating-score">★ ${score} / 10</span>
-              <span class="rating-votes">${escapeHtml(t("votesCount", { n: votes }))}</span>
+              <span class="rating-score" id="detail-rating-score">★ ${score} / 10</span>
+              <span class="rating-votes" id="detail-rating-votes">${escapeHtml(t("votesCount", { n: votes }))}</span>
             </div>
-            <div class="star-row" id="star-row" role="radiogroup">
+            <div class="star-row" id="star-row" role="radiogroup" aria-label="${escapeHtml(t("ratingLabel"))}">
               ${Array.from({ length: 10 }, (_, idx) => {
                 const val = idx + 1;
-                return `<button type="button" class="star-btn ${val <= userRating ? "is-lit" : ""}" data-star="${val}" aria-label="${val}/10">★</button>`;
+                return `<button type="button" role="radio" aria-checked="${val === userRating}" class="star-btn ${val <= userRating ? "is-lit" : ""}" data-star="${val}" aria-label="${val}/10">★</button>`;
               }).join("")}
             </div>
             <div class="rating-hint" id="rating-hint">
@@ -2096,7 +2299,7 @@
 
           <div class="detail-about">
             <div>
-              <h2>${escapeHtml(t(seriesMode ? "aboutSeries" : "aboutFilm", { t: movie.title }))}</h2>
+              <h2>${escapeHtml(t(seriesKind ? "aboutSeries" : "aboutFilm", { t: movie.title }))}</h2>
               <p>${escapeHtml(movie.description)}</p>
             </div>
             ${movie.tagline ? `<p class="detail-tagline-quote">«${escapeHtml(movie.tagline)}»</p>` : ""}
@@ -2176,6 +2379,8 @@
                     (s) => `
                   <button
                     type="button"
+                    role="tab"
+                    aria-selected="${s.number === state.activeSeason}"
                     class="chip ${s.number === state.activeSeason ? "is-active" : ""}"
                     data-season-num="${s.number}"
                   >${escapeHtml(t("seasonLabel", { n: s.number }))}</button>
@@ -2224,6 +2429,8 @@
                       (src, idx) => `
                   <button
                     type="button"
+                    role="tab"
+                    aria-selected="${idx === state.activeSourceIdx}"
                     class="chip ${idx === state.activeSourceIdx ? "is-active" : ""}"
                     data-source-idx="${idx}"
                   >
@@ -2235,7 +2442,7 @@
             }
           </div>
           <div class="player-controls-right">
-            <select class="quality-select" id="player-quality">
+            <select class="quality-select" id="player-quality" aria-label="${escapeHtml(t("specQuality"))}">
               <option value="2160p" ${movie.quality.includes("4K") ? "selected" : ""}>4K (2160p)</option>
               <option value="1080p" ${!movie.quality.includes("4K") ? "selected" : ""}>Full HD (1080p)</option>
               <option value="720p">HD (720p)</option>
@@ -2249,7 +2456,7 @@
           ${
             activePlayerUrl
               ? `<iframe
-            src="${escapeHtml(activePlayerUrl)}?rel=0"
+            src="${escapeHtml(appendQueryParams(activePlayerUrl, "rel=0"))}"
             title="${escapeHtml(activePlayerTitle)}"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
             referrerpolicy="strict-origin-when-cross-origin"
@@ -2287,10 +2494,10 @@
       <!-- Comments Section -->
       <section class="comment-section">
         <div class="comments-header">
-          <h2>${escapeHtml(t("commentsTitle"))} <span class="comments-count-pill">${comments.length}</span></h2>
+          <h2>${escapeHtml(t("commentsTitle"))} <span class="comments-count-pill" id="detail-comments-count">${comments.length}</span></h2>
           <div class="comments-sort-tabs" role="tablist">
-            <button type="button" class="chip ${state.commentSort === "newest" ? "is-active" : ""}" data-comment-sort="newest">${escapeHtml(t("commentSortNewest"))}</button>
-            <button type="button" class="chip ${state.commentSort === "popular" ? "is-active" : ""}" data-comment-sort="popular">${escapeHtml(t("commentSortPopular"))}</button>
+            <button type="button" role="tab" aria-selected="${state.commentSort === "newest"}" class="chip ${state.commentSort === "newest" ? "is-active" : ""}" data-comment-sort="newest">${escapeHtml(t("commentSortNewest"))}</button>
+            <button type="button" role="tab" aria-selected="${state.commentSort === "popular"}" class="chip ${state.commentSort === "popular" ? "is-active" : ""}" data-comment-sort="popular">${escapeHtml(t("commentSortPopular"))}</button>
           </div>
         </div>
 
@@ -2378,6 +2585,90 @@
       </section>
     `;
 
+    // Targeted partial updaters (preserve active video iframe & unsaved comment drafts!)
+    function renderCommentsMarkup() {
+      const freshComments = [...Store.getCommentsForMovie(movie)].sort((a, b) => {
+        if (state.commentSort === "popular") {
+          return (Number(b.likes) || 0) - (Number(a.likes) || 0) || new Date(b.date) - new Date(a.date);
+        }
+        return new Date(b.date) - new Date(a.date);
+      });
+      const freshLiked = Store.getLikedComments();
+      const countEl = document.getElementById("detail-comments-count");
+      if (countEl) countEl.textContent = String(freshComments.length);
+      els.detailView.querySelectorAll("[data-comment-sort]").forEach((b) => {
+        const active = b.dataset.commentSort === state.commentSort;
+        b.classList.toggle("is-active", active);
+        b.setAttribute("aria-selected", String(active));
+      });
+      const listEl = document.getElementById("comments-list");
+      if (!listEl) return;
+      listEl.innerHTML =
+        freshComments.length === 0
+          ? `<p class="comments-empty">${escapeHtml(t("commentsEmpty"))}</p>`
+          : freshComments
+              .map((c) => {
+                const isLiked = !!freshLiked[c.id];
+                const likesCount = Number(c.likes) || 0;
+                const textBlock = c.isSpoiler
+                  ? `<div class="comment-spoiler-wrap is-hidden" data-spoiler-toggle role="button" tabindex="0">
+                       <p class="comment-text">${escapeHtml(c.text)}</p>
+                       <div class="comment-spoiler-mask">${escapeHtml(t("spoilerWarning"))}</div>
+                     </div>`
+                  : `<p class="comment-text">${escapeHtml(c.text)}</p>`;
+                return `
+          <article class="comment-item">
+            <div class="comment-item-avatar" aria-hidden="true">${renderAvatarInner(c.author, c.avatar || "")}</div>
+            <div class="comment-item-body">
+              <div class="comment-item-top">
+                <span class="comment-author">${escapeHtml(c.author)}</span>
+                <span class="comment-date">${escapeHtml(formatDate(c.date))}</span>
+              </div>
+              ${textBlock}
+              <div class="comment-actions">
+                <button type="button" class="comment-action-btn ${isLiked ? "is-liked" : ""}" data-like-id="${escapeHtml(c.id)}">
+                  👍 ${likesCount}
+                </button>
+                ${
+                  c.isOwn
+                    ? `<button type="button" class="comment-action-btn delete-btn" data-delete-id="${escapeHtml(c.id)}">${escapeHtml(t("deleteBtn"))}</button>`
+                    : ""
+                }
+              </div>
+            </div>
+          </article>
+        `;
+              })
+              .join("");
+    }
+
+    function updateDetailRatingUI() {
+      const cur = Store.getUserRating(movie.id);
+      const eff = getEffectiveRating(movie);
+      const scoreEl = document.getElementById("detail-rating-score");
+      const votesEl = document.getElementById("detail-rating-votes");
+      if (scoreEl) scoreEl.textContent = `★ ${eff.score} / 10`;
+      if (votesEl) votesEl.textContent = t("votesCount", { n: eff.votes });
+      starBtns.forEach((b) => {
+        const v = Number(b.dataset.star);
+        b.classList.toggle("is-lit", v <= cur);
+        b.setAttribute("aria-checked", String(v === cur));
+      });
+      ratingHint.textContent = cur ? t("yourRating", { v: cur }) : t("rateHint");
+    }
+
+    function syncCinemaModeUI() {
+      const playerSec = document.getElementById("player-section");
+      const btn = document.getElementById("cinema-mode-btn");
+      document.body.classList.toggle("is-cinema-active", state.cinemaMode);
+      els.cinemaBackdrop.hidden = !state.cinemaMode;
+      if (playerSec) playerSec.classList.toggle("is-cinema", state.cinemaMode);
+      if (btn) {
+        btn.classList.toggle("is-active", state.cinemaMode);
+        btn.textContent = state.cinemaMode ? t("cinemaOff") : t("cinemaOn");
+      }
+    }
+
     // Detail events
     document.getElementById("detail-back-btn").addEventListener("click", () => navigateToTab(state.tab));
 
@@ -2395,7 +2686,7 @@
     els.detailView.querySelectorAll("[data-comment-sort]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.commentSort = btn.dataset.commentSort;
-        renderDetailView(movie.id);
+        renderCommentsMarkup();
       });
     });
 
@@ -2406,16 +2697,21 @@
       document.getElementById("player-section").scrollIntoView({ behavior: "smooth", block: "center" });
     });
 
-    document.getElementById("detail-save-btn").addEventListener("click", () => {
+    document.getElementById("detail-save-btn").addEventListener("click", (e) => {
       const { added } = Store.toggleWatchlist(movie.id);
       updateWatchlistBadge();
-      renderDetailView(movie.id);
+      const btn = e.currentTarget;
+      btn.classList.toggle("is-active", added);
+      btn.textContent = added ? t("inWatchlist") : t("addWatchlist");
+      updateHeroSaveButtons();
       showToast(t(added ? "toastAddedWatchlist" : "toastRemovedWatchlist", { t: movie.title }));
     });
 
-    document.getElementById("detail-watched-btn").addEventListener("click", () => {
+    document.getElementById("detail-watched-btn").addEventListener("click", (e) => {
       const { watched: isNowWatched } = Store.toggleWatched(movie.id);
-      renderDetailView(movie.id);
+      const btn = e.currentTarget;
+      btn.classList.toggle("is-watched", isNowWatched);
+      btn.textContent = isNowWatched ? t("watchedBadge") : t("markWatched");
       showToast(isNowWatched ? t("toastMarkedWatched", { t: movie.title }) : t("toastUnmarkedWatched"));
     });
 
@@ -2466,21 +2762,27 @@
 
     starBtns.forEach((btn) => {
       const val = Number(btn.dataset.star);
-      btn.addEventListener("mouseenter", () => {
+      const preview = () => {
         paintStars(val);
         ratingHint.textContent = t("setRatingHint", { v: val });
-      });
+      };
+      btn.addEventListener("mouseenter", preview);
+      btn.addEventListener("focus", preview);
       btn.addEventListener("click", () => {
         Store.setUserRating(movie.id, val);
-        renderDetailView(movie.id);
+        updateDetailRatingUI();
         showToast(t("toastRated", { t: movie.title, v: val }));
       });
     });
 
-    starRow.addEventListener("mouseleave", () => {
+    const resetStarPreview = () => {
       const cur = Store.getUserRating(movie.id);
       paintStars(cur);
       ratingHint.textContent = cur ? t("yourRating", { v: cur }) : t("rateHint");
+    };
+    starRow.addEventListener("mouseleave", resetStarPreview);
+    starRow.addEventListener("focusout", (e) => {
+      if (!starRow.contains(e.relatedTarget)) resetStarPreview();
     });
 
     els.detailView.querySelectorAll("[data-source-idx]").forEach((btn) => {
@@ -2496,8 +2798,7 @@
 
     document.getElementById("cinema-mode-btn").addEventListener("click", () => {
       state.cinemaMode = !state.cinemaMode;
-      els.cinemaBackdrop.hidden = !state.cinemaMode;
-      renderDetailView(movie.id);
+      syncCinemaModeUI();
     });
 
     const similarCarousel = document.getElementById("similar-carousel");
@@ -2511,7 +2812,7 @@
         card.setAttribute("aria-label", m.title);
         card.innerHTML = `
           <div class="similar-poster-img">
-            <img src="${escapeHtml(m.poster)}" alt="${escapeHtml(m.title)}" loading="lazy" draggable="false">
+            <img src="${escapeHtml(m.poster)}" alt="${escapeHtml(m.title)}" loading="lazy" decoding="async" draggable="false" data-poster="1">
           </div>
           <span class="similar-poster-title">${escapeHtml(m.title)}</span>
         `;
@@ -2542,9 +2843,13 @@
 
     document.getElementById("comment-form").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const author = document.getElementById("comment-username").value.trim();
-      const email = document.getElementById("comment-email").value.trim();
-      const text = document.getElementById("comment-text").value.trim();
+      const authorEl = document.getElementById("comment-username");
+      const emailEl = document.getElementById("comment-email");
+      const textEl = document.getElementById("comment-text");
+      const spoilerEl = document.getElementById("comment-spoiler");
+      const author = authorEl.value.trim();
+      const email = emailEl.value.trim();
+      const text = textEl.value.trim();
 
       if (!author || !email || !text) {
         showToast(t("toastFillComment"));
@@ -2555,15 +2860,19 @@
         return;
       }
 
-      const isSpoiler = Boolean(document.getElementById("comment-spoiler") && document.getElementById("comment-spoiler").checked);
+      const isSpoiler = Boolean(spoilerEl && spoilerEl.checked);
       const submitBtn = e.target.querySelector(".submit-btn");
       if (submitBtn) submitBtn.disabled = true;
       await Store.addComment(movie.id, { author, email, text, avatar: Store.getAvatar(), isSpoiler });
-      renderDetailView(movie.id);
+      if (submitBtn) submitBtn.disabled = false;
+      textEl.value = "";
+      if (spoilerEl) spoilerEl.checked = false;
+      renderCommentsMarkup();
       showToast(t("toastCommentAdded"));
     });
 
-    document.getElementById("comments-list").addEventListener("click", async (e) => {
+    const commentsListEl = document.getElementById("comments-list");
+    commentsListEl.addEventListener("click", async (e) => {
       const spoilerEl = e.target.closest("[data-spoiler-toggle]");
       if (spoilerEl) {
         spoilerEl.classList.toggle("is-hidden");
@@ -2572,23 +2881,31 @@
       const likeBtn = e.target.closest("[data-like-id]");
       if (likeBtn) {
         await Store.toggleCommentLike(movie.id, likeBtn.dataset.likeId);
-        renderDetailView(movie.id);
+        renderCommentsMarkup();
         return;
       }
       const delBtn = e.target.closest("[data-delete-id]");
       if (delBtn) {
         await Store.deleteComment(movie.id, delBtn.dataset.deleteId);
-        renderDetailView(movie.id);
+        renderCommentsMarkup();
         showToast(t("toastCommentDeleted"));
       }
     });
 
-    // Refresh shared comments from Supabase once per detail visit
+    commentsListEl.addEventListener("keydown", (e) => {
+      const spoilerEl = e.target.closest("[data-spoiler-toggle]");
+      if (spoilerEl && (e.key === "Enter" || e.key === " ")) {
+        e.preventDefault();
+        spoilerEl.classList.toggle("is-hidden");
+      }
+    });
+
+    // Refresh shared comments from Supabase once per detail visit (without tearing down player!)
     if (Store.fetchCommentsForMovie && renderDetailView._fetchedFor !== movie.id) {
       renderDetailView._fetchedFor = movie.id;
       Store.fetchCommentsForMovie(movie.id).then(() => {
         if (state.view === "detail" && state.activeMovieId === movie.id) {
-          renderDetailView(movie.id);
+          renderCommentsMarkup();
         }
       });
     }
@@ -2681,11 +2998,16 @@
     const stats = computeProfileStats();
     const achievements = computeAchievements();
     const prefs = Store.getPreferences ? Store.getPreferences() : { accent: "cyan", stars: true };
-    const watchedMovies = Store.getWatched().map((id) => getRawMovieById(id)).filter(Boolean);
-    const ratingsEntries = Object.entries(Store.getUserRatings())
+    const watchedIds = Store.getWatched();
+    const ratingsMap = Store.getUserRatings();
+    const allUserComments = Store.getAllUserComments();
+    hydrateMissingGlobalIds([...watchedIds, ...Object.keys(ratingsMap), ...allUserComments.map((c) => c.movieId)]);
+
+    const watchedMovies = watchedIds.map((id) => getRawMovieById(id)).filter(Boolean);
+    const ratingsEntries = Object.entries(ratingsMap)
       .map(([id, score]) => ({ movie: getMovieById(id), score }))
       .filter((item) => item.movie);
-    const userComments = Store.getAllUserComments()
+    const userComments = allUserComments
       .map((entry) => ({ ...entry, movie: getMovieById(entry.movieId) }))
       .filter((entry) => entry.movie);
 
@@ -2697,7 +3019,7 @@
 
       <div class="profile-header-card">
         <div class="profile-identity">
-          <button type="button" class="profile-avatar-lg" id="profile-avatar-btn">
+          <button type="button" class="profile-avatar-lg" id="profile-avatar-btn" aria-label="${escapeHtml(t("changePhoto"))}">
             ${user ? renderAvatarInner(user.username, user.avatar || "") : "👤"}
           </button>
           <div>
@@ -2710,7 +3032,7 @@
               user
                 ? `
               <form class="profile-edit-form" id="profile-name-form">
-                <input type="text" id="profile-name-input" value="${escapeHtml(user.username)}" required>
+                <input type="text" id="profile-name-input" value="${escapeHtml(user.username)}" aria-label="${escapeHtml(t("yourName"))}" required>
                 <button type="submit" class="secondary-btn">${escapeHtml(t("saveName"))}</button>
                 <button type="button" class="secondary-btn" id="profile-change-avatar-btn">${escapeHtml(t("changePhoto"))}</button>
               </form>
@@ -2754,7 +3076,7 @@
                   <div>
                     <div class="achievement-title">${escapeHtml(a.title)}</div>
                     <div class="achievement-desc">${escapeHtml(a.desc)}</div>
-                    <div class="achievement-prog">${unlocked ? "✓ Відкрито" : `${shownCur} / ${a.target}`}</div>
+                    <div class="achievement-prog">${unlocked ? escapeHtml(t("achUnlocked")) : `${shownCur} / ${a.target}`}</div>
                   </div>
                 </div>
               `;
@@ -2769,16 +3091,16 @@
         <div class="atmosphere-controls">
           <div class="accent-swatches" role="group" aria-label="${escapeHtml(t("accentLabel"))}">
             ${[
-              { id: "cyan", name: "Космос Cyan", color: "#0de4ee" },
-              { id: "gold", name: "Арракіс Gold", color: "#ffd166" },
-              { id: "rose", name: "Кіберпанк Neon", color: "#ff63b6" },
-              { id: "emerald", name: "Матриця Emerald", color: "#2ce59b" }
+              { id: "cyan", name: t("accentCyan"), color: "#0de4ee" },
+              { id: "gold", name: t("accentGold"), color: "#ffd166" },
+              { id: "rose", name: t("accentRose"), color: "#ff63b6" },
+              { id: "emerald", name: t("accentEmerald"), color: "#2ce59b" }
             ]
               .map(
                 (sw) => `
-              <button type="button" class="accent-swatch ${prefs.accent === sw.id ? "is-active" : ""}" data-accent-pick="${sw.id}">
+              <button type="button" class="accent-swatch ${prefs.accent === sw.id ? "is-active" : ""}" data-accent-pick="${sw.id}" aria-pressed="${prefs.accent === sw.id}">
                 <span class="swatch-dot" style="background: ${sw.color}"></span>
-                <span>${sw.name}</span>
+                <span>${escapeHtml(sw.name)}</span>
               </button>
             `
               )
@@ -2792,13 +3114,13 @@
       </section>
 
       <div class="profile-tabs" role="tablist">
-        <button type="button" class="chip ${state.profileTab === "watched" ? "is-active" : ""}" data-profile-tab="watched">
+        <button type="button" role="tab" aria-selected="${state.profileTab === "watched"}" class="chip ${state.profileTab === "watched" ? "is-active" : ""}" data-profile-tab="watched">
           ${escapeHtml(t("profileTabWatched", { n: watchedMovies.length }))}
         </button>
-        <button type="button" class="chip ${state.profileTab === "ratings" ? "is-active" : ""}" data-profile-tab="ratings">
+        <button type="button" role="tab" aria-selected="${state.profileTab === "ratings"}" class="chip ${state.profileTab === "ratings" ? "is-active" : ""}" data-profile-tab="ratings">
           ${escapeHtml(t("profileTabRatings", { n: ratingsEntries.length }))}
         </button>
-        <button type="button" class="chip ${state.profileTab === "comments" ? "is-active" : ""}" data-profile-tab="comments">
+        <button type="button" role="tab" aria-selected="${state.profileTab === "comments"}" class="chip ${state.profileTab === "comments" ? "is-active" : ""}" data-profile-tab="comments">
           ${escapeHtml(t("profileTabComments", { n: userComments.length }))}
         </button>
       </div>
@@ -2872,16 +3194,16 @@
           ${ratingsEntries
             .map(
               ({ movie, score }) => `
-            <div class="profile-row-card" data-open-movie="${escapeHtml(movie.id)}">
+            <button type="button" class="profile-row-card" data-open-movie="${escapeHtml(movie.id)}">
               <div class="profile-row-left">
-                <img src="${escapeHtml(movie.poster)}" alt="${escapeHtml(movie.title)}">
+                <img src="${escapeHtml(movie.poster)}" alt="${escapeHtml(movie.title)}" loading="lazy" decoding="async" data-poster="1">
                 <div>
                   <div class="profile-row-title">${escapeHtml(movie.title)}</div>
                   <div class="profile-row-sub">${movie.year} • ${escapeHtml(movie.genres.map((g) => I18n.translateGenre(g)).join(", "))}</div>
                 </div>
               </div>
               <span class="badge badge-rating">${escapeHtml(t("yourScoreBadge", { v: score }))}</span>
-            </div>
+            </button>
           `
             )
             .join("")}
@@ -2895,16 +3217,16 @@
           ${userComments
             .map(
               ({ movie, comment }) => `
-            <div class="profile-row-card" data-open-movie="${escapeHtml(movie.id)}">
+            <button type="button" class="profile-row-card" data-open-movie="${escapeHtml(movie.id)}">
               <div class="profile-row-left">
-                <img src="${escapeHtml(movie.poster)}" alt="${escapeHtml(movie.title)}">
+                <img src="${escapeHtml(movie.poster)}" alt="${escapeHtml(movie.title)}" loading="lazy" decoding="async" data-poster="1">
                 <div>
                   <div class="profile-row-title">${escapeHtml(movie.title)}</div>
                   <div class="profile-row-sub">«${escapeHtml(comment.text)}»</div>
                 </div>
               </div>
               <span class="comment-date">${escapeHtml(formatDate(comment.date))}</span>
-            </div>
+            </button>
           `
             )
             .join("")}
@@ -2919,6 +3241,7 @@
 
   function exitCinemaMode() {
     state.cinemaMode = false;
+    document.body.classList.remove("is-cinema-active");
     els.cinemaBackdrop.hidden = true;
   }
 
@@ -2931,10 +3254,13 @@
     if (!q) {
       if (!forceOpenWhenEmpty) {
         els.searchDropdown.hidden = true;
+        els.searchInput.setAttribute("aria-expanded", "false");
+        els.searchInput.removeAttribute("aria-activedescendant");
         return;
       }
       const recents = Store.getRecentSearches ? Store.getRecentSearches() : [];
-      const popular = ["Інтерстеллар", "Breaking Bad", "Лего", "Декстер", "Крістофер Нолан"];
+      const popular = t("popularSearchPills");
+      const pills = Array.isArray(popular) ? popular : ["Interstellar", "Breaking Bad", "Lego", "Dexter", "Christopher Nolan"];
       els.searchDropdown.innerHTML = `
         ${
           recents.length
@@ -2957,7 +3283,7 @@
             <span>Ctrl + K</span>
           </div>
           <div class="search-pills">
-            ${popular.map((item) => `<button type="button" class="search-pill" data-quick-search="${escapeHtml(item)}">🔥 ${escapeHtml(item)}</button>`).join("")}
+            ${pills.map((item) => `<button type="button" class="search-pill" data-quick-search="${escapeHtml(item)}">🔥 ${escapeHtml(item)}</button>`).join("")}
           </div>
         </div>
       `;
@@ -2980,22 +3306,15 @@
           scheduleGlobalSearch(val, true);
           renderSearchDropdown(false);
           if (state.view !== "catalog") {
-            state.view = "catalog";
-            state.tab = "catalog";
-            state.activeMovieId = null;
-            window.location.hash = "#catalog";
-            render();
+            navigateToCatalog("catalog");
           } else {
-            renderGreeting();
-            renderHero();
-            renderContinueWatching();
-            renderCollections();
-            renderCatalogGrid();
+            refreshCatalogSections({ includeCollections: true });
           }
         });
       });
 
       els.searchDropdown.hidden = false;
+      els.searchInput.setAttribute("aria-expanded", "true");
       return;
     }
 
@@ -3014,17 +3333,20 @@
     const correctionReason = globalState.searchQuery === q ? globalState.searchCorrectionReason : null;
 
     globalState.searchActiveIdx = -1;
+    els.searchInput.removeAttribute("aria-activedescendant");
 
+    let optionSeq = 0;
     function renderDropdownItems(list) {
       return list
         .map((rawM) => {
           const m = I18n.localizeMovie(rawM);
+          const optId = `search-opt-${optionSeq++}`;
           const highlightedTitle = SearchEngine
             ? SearchEngine.highlightMatch(m.title, raw.trim(), corrected || "")
             : escapeHtml(m.title);
           return `
-        <button type="button" class="search-item" data-movie-id="${escapeHtml(m.id)}">
-          <img src="${escapeHtml(m.poster)}" alt="${escapeHtml(m.title)}"${posterFallbackAttr()}>
+        <button type="button" id="${optId}" role="option" aria-selected="false" class="search-item" data-movie-id="${escapeHtml(m.id)}">
+          <img src="${escapeHtml(m.poster)}" alt="${escapeHtml(m.title)}" decoding="async"${posterFallbackAttr()}>
           <div class="search-item-info">
             <div class="search-item-title">${highlightedTitle}${isSeriesType(m) ? ` (${escapeHtml(t("seriesTag"))})` : ""}</div>
             <div class="search-item-meta">${m.year} • ★ ${m.rating.toFixed(1)} • ${escapeHtml(m.genres.slice(0, 2).map((g) => I18n.translateGenre(g)).join(", "))}</div>
@@ -3081,15 +3403,27 @@
     }
 
     els.searchDropdown.hidden = false;
+    els.searchInput.setAttribute("aria-expanded", "true");
   }
 
   // --- Admin Panel View (#admin) + TMDB 1-Click Importer ---
   function toYouTubeEmbed(rawUrl) {
     const u = String(rawUrl || "").trim();
     if (!u) return "https://www.youtube.com/embed/zSWdZVtXT7E";
-    if (u.includes("/embed/")) return u;
-    const match = u.match(/(?:v=|youtu\.be\/|shorts\/)([A-Za-z0-9_-]{11})/);
-    return match ? `https://www.youtube.com/embed/${match[1]}` : u;
+    const match = u.match(/(?:v=|youtu\.be\/|shorts\/|embed\/)([A-Za-z0-9_-]{11})/);
+    if (match) return `https://www.youtube.com/embed/${match[1]}`;
+    const safe = sanitizeHttpUrl(u);
+    return safe || "https://www.youtube.com/embed/zSWdZVtXT7E";
+  }
+
+  function parseManualDurationMin(str) {
+    const s = String(str || "");
+    const h = s.match(/(\d+)\s*(?:год|ч|h)/i);
+    const m = s.match(/(\d+)\s*(?:хв|мин|m)/i);
+    if (h) return Number(h[1]) * 60 + (m ? Number(m[1]) : 0);
+    if (m) return Number(m[1]);
+    const bare = s.match(/(\d+)/);
+    return bare ? Math.max(15, Number(bare[1])) : 110;
   }
 
   function renderAdminView() {
@@ -3100,106 +3434,106 @@
     els.adminView.innerHTML = `
       <div class="detail-topbar">
         <button type="button" class="back-btn" id="admin-back-btn">${escapeHtml(t("backToCatalog"))}</button>
-        <div class="breadcrumbs">Film Space / <strong>Адмін-панель</strong></div>
+        <div class="breadcrumbs">Film Space / <strong>${escapeHtml(t("adminBreadcrumb"))}</strong></div>
       </div>
 
       <div class="admin-card">
         <div class="admin-header">
           <div>
-            <h1>🎬 Адмін-панель каталогу</h1>
-            <p class="section-subtitle">Додавайте фільми та серіали в хмарну базу Supabase — вони миттєво з'являться у всіх користувачів</p>
+            <h1>${escapeHtml(t("adminTitle"))}</h1>
+            <p class="section-subtitle">${escapeHtml(t("adminSubtitle"))}</p>
           </div>
-          <div class="profile-tabs" style="margin:0;">
-            <button type="button" class="chip ${state.adminTab === "manual" ? "is-active" : ""}" data-admin-tab="manual">✍ Додати вручну</button>
-            <button type="button" class="chip ${state.adminTab === "tmdb" ? "is-active" : ""}" data-admin-tab="tmdb">🌐 Імпорт із TMDB</button>
+          <div class="profile-tabs" role="tablist" style="margin:0;">
+            <button type="button" role="tab" aria-selected="${state.adminTab === "manual"}" class="chip ${state.adminTab === "manual" ? "is-active" : ""}" data-admin-tab="manual">${escapeHtml(t("adminTabManual"))}</button>
+            <button type="button" role="tab" aria-selected="${state.adminTab === "tmdb"}" class="chip ${state.adminTab === "tmdb" ? "is-active" : ""}" data-admin-tab="tmdb">${escapeHtml(t("adminTabTmdb"))}</button>
           </div>
         </div>
 
         ${
           !user
-            ? `<div class="empty-state"><h2>Потрібна авторизація</h2><p>Увійдіть в обліковий запис Film Space, щоб додавати фільми в хмарний каталог.</p><a href="authorization.html" class="primary-btn" style="text-decoration:none;">Увійти / Реєстрація</a></div>`
+            ? `<div class="empty-state"><h2>${escapeHtml(t("adminAuthTitle"))}</h2><p>${escapeHtml(t("adminAuthText"))}</p><a href="authorization.html" class="primary-btn" style="text-decoration:none;">${escapeHtml(t("loginRegisterBtn"))}</a></div>`
             : state.adminTab === "manual"
             ? `
           <form id="admin-add-form">
             <div class="admin-form-grid">
               <div class="admin-field">
-                <label for="adm-title">Назва *</label>
-                <input type="text" id="adm-title" required placeholder="Наприклад: Матриця">
+                <label for="adm-title">${escapeHtml(t("adminFieldTitle"))}</label>
+                <input type="text" id="adm-title" required placeholder="The Matrix">
               </div>
               <div class="admin-field">
-                <label for="adm-orig">Оригінальна назва</label>
+                <label for="adm-orig">${escapeHtml(t("adminFieldOrigTitle"))}</label>
                 <input type="text" id="adm-orig" placeholder="The Matrix">
               </div>
               <div class="admin-field">
-                <label for="adm-type">Тип</label>
+                <label for="adm-type">${escapeHtml(t("adminFieldType"))}</label>
                 <select id="adm-type">
-                  <option value="movie">Фільм</option>
-                  <option value="series">Серіал</option>
+                  <option value="movie">${escapeHtml(t("adminTypeMovie"))}</option>
+                  <option value="series">${escapeHtml(t("adminTypeSeries"))}</option>
                 </select>
               </div>
               <div class="admin-field">
-                <label for="adm-year">Рік виходу *</label>
+                <label for="adm-year">${escapeHtml(t("adminFieldYear"))}</label>
                 <input type="number" id="adm-year" value="2024" min="1900" max="2035" required>
               </div>
               <div class="admin-field">
-                <label for="adm-rating">Рейтинг (1–10)</label>
+                <label for="adm-rating">${escapeHtml(t("adminFieldRating"))}</label>
                 <input type="number" id="adm-rating" value="8.5" step="0.1" min="1" max="10">
               </div>
               <div class="admin-field">
-                <label for="adm-quality">Якість</label>
+                <label for="adm-quality">${escapeHtml(t("adminFieldQuality"))}</label>
                 <select id="adm-quality">
                   <option value="4K UHD">4K UHD</option>
                   <option value="Full HD">Full HD</option>
                 </select>
               </div>
               <div class="admin-field full-span">
-                <label for="adm-poster">URL постера (JPG / PNG / WebP) *</label>
+                <label for="adm-poster">${escapeHtml(t("adminFieldPoster"))}</label>
                 <input type="url" id="adm-poster" required placeholder="https://image.tmdb.org/t/p/w500/...">
                 <div class="admin-poster-preview" id="adm-poster-preview" hidden>
-                  <img id="adm-poster-img" alt="Попередній перегляд">
-                  <span class="section-subtitle">Попередній перегляд постера</span>
+                  <img id="adm-poster-img" alt="Preview" data-poster="1">
+                  <span class="section-subtitle">Preview</span>
                 </div>
               </div>
               <div class="admin-field full-span">
-                <label for="adm-trailer">YouTube посилання на трейлер</label>
+                <label for="adm-trailer">${escapeHtml(t("adminFieldTrailer"))}</label>
                 <input type="url" id="adm-trailer" placeholder="https://www.youtube.com/watch?v=...">
               </div>
               <div class="admin-field">
-                <label for="adm-genres">Жанри (через кому)</label>
+                <label for="adm-genres">${escapeHtml(t("adminFieldGenres"))}</label>
                 <input type="text" id="adm-genres" value="Фантастика, Бойовик">
               </div>
               <div class="admin-field">
-                <label for="adm-duration">Тривалість</label>
+                <label for="adm-duration">${escapeHtml(t("adminFieldDuration"))}</label>
                 <input type="text" id="adm-duration" value="2 год 15 хв">
               </div>
               <div class="admin-field">
-                <label for="adm-director">Режисер</label>
-                <input type="text" id="adm-director" placeholder="Лана Вачовскі">
+                <label for="adm-director">${escapeHtml(t("adminFieldDirector"))}</label>
+                <input type="text" id="adm-director" placeholder="Lana Wachowski">
               </div>
               <div class="admin-field">
-                <label for="adm-cast">Актори (через кому)</label>
-                <input type="text" id="adm-cast" placeholder="Кіану Рівз, Лоуренс Фішберн">
+                <label for="adm-cast">${escapeHtml(t("adminFieldCast"))}</label>
+                <input type="text" id="adm-cast" placeholder="Keanu Reeves, Laurence Fishburne">
               </div>
               <div class="admin-field full-span">
-                <label for="adm-desc">Опис сюжету</label>
-                <textarea id="adm-desc" rows="3" placeholder="Короткий опис фільму або серіалу..."></textarea>
+                <label for="adm-desc">${escapeHtml(t("adminFieldDesc"))}</label>
+                <textarea id="adm-desc" rows="3"></textarea>
               </div>
             </div>
             <div style="margin-top: 20px; display: flex; justify-content: flex-end;">
-              <button type="submit" class="primary-btn" id="adm-submit-btn">+ Додати у каталог Film Space</button>
+              <button type="submit" class="primary-btn" id="adm-submit-btn">${escapeHtml(t("adminSubmitBtn"))}</button>
             </div>
           </form>
         `
             : `
           <div>
-            <p class="section-subtitle" style="margin-bottom: 14px;">Вставте безкоштовний API-ключ із <strong>themoviedb.org/settings/api</strong> (v3 key), щоб шукати й імпортувати фільми в 1 клік:</p>
+            <p class="section-subtitle" style="margin-bottom: 14px;">${escapeHtml(t("adminTmdbHint"))}</p>
             <div class="tmdb-bar">
               <input type="password" id="tmdb-key-input" value="${escapeHtml(savedTmdbKey)}" placeholder="TMDB API Key (v3)">
-              <button type="button" class="secondary-btn" id="tmdb-save-key">Зберегти ключ</button>
+              <button type="button" class="secondary-btn" id="tmdb-save-key">OK</button>
             </div>
             <div class="tmdb-bar">
-              <input type="search" id="tmdb-search-input" placeholder="Пошук у базі TMDB (наприклад: Matrix, Avatar, Witcher)...">
-              <button type="button" class="primary-btn" id="tmdb-search-btn">Шукати в TMDB</button>
+              <input type="search" id="tmdb-search-input" placeholder="Matrix, Avatar, Witcher...">
+              <button type="button" class="primary-btn" id="tmdb-search-btn">${escapeHtml(t("adminTmdbSearchBtn"))}</button>
             </div>
             <div id="tmdb-results" class="tmdb-results-grid"></div>
           </div>
@@ -3209,28 +3543,28 @@
 
       <div class="admin-card">
         <div class="admin-header" style="margin-bottom: 14px;">
-          <h2>Додані тайтли в хмарі (${customList.length})</h2>
+          <h2>${escapeHtml(t("adminListTitle", { n: customList.length }))}</h2>
         </div>
         ${
           customList.length === 0
-            ? `<p class="comments-empty">Поки що жодного власного фільму не додано. Скористайтеся формою вище!</p>`
+            ? `<p class="comments-empty">${escapeHtml(t("adminListEmpty"))}</p>`
             : `<div class="profile-list">
                 ${customList
                   .map(
                     (m) => `
                   <div class="profile-row-card">
-                    <div class="profile-row-left" data-open-movie="${escapeHtml(m.id)}">
-                      <img src="${escapeHtml(m.poster)}" alt="${escapeHtml(m.title)}">
+                    <button type="button" class="profile-row-left profile-row-btn" data-open-movie="${escapeHtml(m.id)}">
+                      <img src="${escapeHtml(m.poster)}" alt="${escapeHtml(m.title)}" loading="lazy" decoding="async" data-poster="1">
                       <div>
                         <div class="profile-row-title">${escapeHtml(m.title)}</div>
-                        <div class="profile-row-sub">${m.year} • ★ ${m.rating.toFixed(1)} • ${escapeHtml(m.genres.join(", "))}</div>
+                        <div class="profile-row-sub">${m.year} • ★ ${m.rating.toFixed(1)} • ${escapeHtml(m.genres.map((g) => I18n.translateGenre(g)).join(", "))}</div>
                       </div>
-                    </div>
+                    </button>
                     <div style="display:flex; gap:8px;">
-                      <button type="button" class="secondary-btn" data-open-movie="${escapeHtml(m.id)}">Відкрити</button>
+                      <button type="button" class="secondary-btn" data-open-movie="${escapeHtml(m.id)}">${escapeHtml(t("details"))}</button>
                       ${
                         user && m.createdBy === user.id
-                          ? `<button type="button" class="ghost-btn" data-del-custom="${escapeHtml(m.id)}">Видалити</button>`
+                          ? `<button type="button" class="ghost-btn" data-del-custom="${escapeHtml(m.id)}">${escapeHtml(t("adminDeleteBtn"))}</button>`
                           : ""
                       }
                     </div>
@@ -3263,7 +3597,7 @@
           return;
         }
         renderAdminView();
-        showToast("Фільм видалено з хмарного каталогу");
+        showToast(t("adminDeletedToast"));
       });
     });
 
@@ -3274,9 +3608,9 @@
       const previewWrap = document.getElementById("adm-poster-preview");
       const previewImg = document.getElementById("adm-poster-img");
       posterInput.addEventListener("input", () => {
-        const val = posterInput.value.trim();
-        if (val.startsWith("http")) {
-          previewImg.src = val;
+        const safeUrl = sanitizeHttpUrl(posterInput.value);
+        if (safeUrl) {
+          previewImg.src = safeUrl;
           previewWrap.hidden = false;
         } else {
           previewWrap.hidden = true;
@@ -3285,8 +3619,20 @@
 
       form.addEventListener("submit", async (e) => {
         e.preventDefault();
+        const safePoster = sanitizeHttpUrl(posterInput.value);
+        if (!safePoster) {
+          showToast("URL: https://...");
+          return;
+        }
         const btn = document.getElementById("adm-submit-btn");
         btn.disabled = true;
+        btn.textContent = t("adminSaving");
+        const rawGenres = document
+          .getElementById("adm-genres")
+          .value.split(",")
+          .map((g) => g.trim())
+          .filter(Boolean);
+        const durationStr = document.getElementById("adm-duration").value.trim();
         const payload = {
           title: document.getElementById("adm-title").value.trim(),
           originalTitle: document.getElementById("adm-orig").value.trim(),
@@ -3294,14 +3640,11 @@
           year: Number(document.getElementById("adm-year").value),
           rating: Number(document.getElementById("adm-rating").value),
           quality: document.getElementById("adm-quality").value,
-          poster: posterInput.value.trim(),
+          poster: safePoster,
           trailerUrl: toYouTubeEmbed(document.getElementById("adm-trailer").value),
-          genres: document
-            .getElementById("adm-genres")
-            .value.split(",")
-            .map((g) => g.trim())
-            .filter(Boolean),
-          duration: document.getElementById("adm-duration").value.trim(),
+          genres: CatalogAPI && CatalogAPI.mapGenres ? CatalogAPI.mapGenres(rawGenres) : rawGenres,
+          duration: durationStr,
+          durationMin: parseManualDurationMin(durationStr),
           director: document.getElementById("adm-director").value.trim(),
           cast: document
             .getElementById("adm-cast")
@@ -3313,11 +3656,12 @@
 
         const res = await Store.addCustomMovie(payload);
         btn.disabled = false;
+        btn.textContent = t("adminSubmitBtn");
         if (!res.ok) {
           showToast(res.error);
           return;
         }
-        showToast(`«${res.movie.title}» додано в хмарний каталог!`);
+        showToast(t("adminAddedToast", { t: res.movie.title }));
         renderAdminView();
       });
     }
@@ -3331,33 +3675,33 @@
 
       document.getElementById("tmdb-save-key").addEventListener("click", () => {
         Store.setTmdbApiKey(keyInput.value);
-        showToast("TMDB API-ключ збережено!");
+        showToast("TMDB API Key saved");
       });
 
       async function searchTmdb() {
         const apiKey = keyInput.value.trim();
         const query = queryInput.value.trim();
         if (!apiKey) {
-          showToast("Введіть ваш TMDB API-ключ");
+          showToast("TMDB API Key required");
           return;
         }
         if (!query) return;
         Store.setTmdbApiKey(apiKey);
-        resultsBox.innerHTML = `<p class="section-subtitle">Пошук у TMDB...</p>`;
+        resultsBox.innerHTML = `<p class="section-subtitle">${escapeHtml(t("adminTmdbSearching"))}</p>`;
 
         try {
           const langCode = I18n.getLang() === "ru" ? "ru-RU" : I18n.getLang() === "en" ? "en-US" : "uk-UA";
           const url = `https://api.themoviedb.org/3/search/multi?api_key=${encodeURIComponent(apiKey)}&language=${langCode}&query=${encodeURIComponent(query)}`;
           const res = await fetch(url);
           const data = await res.json();
-          if (!res.ok) throw new Error(data.status_message || "Помилка TMDB API");
+          if (!res.ok) throw new Error(data.status_message || "TMDB API Error");
 
           const items = (data.results || [])
             .filter((item) => (item.media_type === "movie" || item.media_type === "tv") && item.poster_path)
             .slice(0, 8);
 
           if (items.length === 0) {
-            resultsBox.innerHTML = `<p class="comments-empty">Нічого не знайдено в TMDB</p>`;
+            resultsBox.innerHTML = `<p class="comments-empty">${escapeHtml(t("adminTmdbEmpty"))}</p>`;
             return;
           }
 
@@ -3368,12 +3712,12 @@
               const poster = `https://image.tmdb.org/t/p/w500${item.poster_path}`;
               return `
                 <div class="tmdb-result-card">
-                  <img src="${escapeHtml(poster)}" alt="${escapeHtml(title)}" loading="lazy">
+                  <img src="${escapeHtml(poster)}" alt="${escapeHtml(title)}" loading="lazy" decoding="async" data-poster="1">
                   <div class="tmdb-result-body">
                     <div class="tmdb-result-title">${escapeHtml(title)}</div>
-                    <div class="tmdb-result-meta">${year} • ★ ${(item.vote_average || 7.5).toFixed(1)} • ${item.media_type === "tv" ? "Серіал" : "Фільм"}</div>
+                    <div class="tmdb-result-meta">${year} • ★ ${(item.vote_average || 7.5).toFixed(1)} • ${escapeHtml(item.media_type === "tv" ? t("adminTypeSeries") : t("adminTypeMovie"))}</div>
                     <button type="button" class="primary-btn" style="padding:8px 10px; font-size:0.8rem;" data-tmdb-import="${item.id}" data-tmdb-type="${item.media_type}">
-                      + Імпортувати
+                      ${escapeHtml(t("adminTmdbImportBtn"))}
                     </button>
                   </div>
                 </div>
@@ -3386,18 +3730,25 @@
               const id = btn.dataset.tmdbImport;
               const mediaType = btn.dataset.tmdbType;
               btn.disabled = true;
-              btn.textContent = "Імпорт...";
+              btn.textContent = "...";
               try {
                 const detailRes = await fetch(
                   `https://api.themoviedb.org/3/${mediaType}/${id}?api_key=${encodeURIComponent(apiKey)}&language=${langCode}&append_to_response=videos,credits`
                 );
                 const d = await detailRes.json();
-                const ytVid = (d.videos && d.videos.results || []).find(
+                if (!detailRes.ok) throw new Error((d && d.status_message) || "TMDB Error");
+                const ytVid = ((d.videos && d.videos.results) || []).find(
                   (v) => v.site === "YouTube" && (v.type === "Trailer" || v.type === "Teaser")
                 );
-                const directorObj = (d.credits && d.credits.crew || []).find((c) => c.job === "Director");
-                const castNames = (d.credits && d.credits.cast || []).slice(0, 6).map((c) => c.name);
+                const directorObj = ((d.credits && d.credits.crew) || []).find((c) => c.job === "Director");
+                const castNames = ((d.credits && d.credits.cast) || []).slice(0, 6).map((c) => c.name);
                 const runtime = d.runtime || (d.episode_run_time && d.episode_run_time[0]) || 110;
+                const rawGenres = (d.genres || []).slice(0, 3).map((g) => g.name);
+                const posterUrl = d.poster_path
+                  ? `https://image.tmdb.org/t/p/w500${d.poster_path}`
+                  : CatalogAPI
+                  ? CatalogAPI.FALLBACK_POSTER
+                  : "";
 
                 const added = await Store.addCustomMovie({
                   title: d.title || d.name,
@@ -3407,28 +3758,30 @@
                   year: Number((d.release_date || d.first_air_date || "2024").slice(0, 4)),
                   rating: Number((d.vote_average || 8.0).toFixed(1)),
                   quality: "4K UHD",
-                  poster: `https://image.tmdb.org/t/p/w500${d.poster_path}`,
+                  poster: posterUrl,
                   trailerUrl: ytVid ? `https://www.youtube.com/embed/${ytVid.key}` : "",
-                  genres: (d.genres || []).slice(0, 3).map((g) => g.name),
+                  genres: CatalogAPI && CatalogAPI.mapGenres ? CatalogAPI.mapGenres(rawGenres) : rawGenres,
                   durationMin: runtime,
-                  duration: mediaType === "tv" ? `${d.number_of_seasons || 1} сезонів · ~${runtime} хв` : `${Math.floor(runtime / 60)} год ${runtime % 60} хв`,
-                  director: directorObj ? directorObj.name : (d.created_by && d.created_by[0] ? d.created_by[0].name : "—"),
+                  duration: CatalogAPI
+                    ? CatalogAPI.formatDuration(runtime, mediaType === "tv", d.number_of_seasons || 1)
+                    : `${runtime}m`,
+                  director: directorObj ? directorObj.name : d.created_by && d.created_by[0] ? d.created_by[0].name : "—",
                   cast: castNames,
                   description: d.overview || ""
                 });
 
                 if (added.ok) {
-                  showToast(`«${added.movie.title}» імпортовано в Film Space!`);
+                  showToast(t("adminTmdbImported", { t: added.movie.title }));
                   renderAdminView();
                 } else {
                   showToast(added.error);
                   btn.disabled = false;
-                  btn.textContent = "+ Імпортувати";
+                  btn.textContent = t("adminTmdbImportBtn");
                 }
               } catch (err) {
-                showToast(err.message || "Помилка імпорту з TMDB");
+                showToast(err.message || "TMDB import error");
                 btn.disabled = false;
-                btn.textContent = "+ Імпортувати";
+                btn.textContent = t("adminTmdbImportBtn");
               }
             });
           });
@@ -3508,29 +3861,23 @@
     btn.addEventListener("click", () => {
       state.quality = btn.dataset.quality;
       els.qualityChips.querySelectorAll(".chip").forEach((c) => c.classList.toggle("is-active", c === btn));
-      renderGreeting();
-      renderHero();
-      renderCatalogGrid();
+      refreshCatalogSections();
     });
   });
 
   els.yearSelect.addEventListener("change", () => {
     state.yearRange = els.yearSelect.value;
-    renderGreeting();
-    renderHero();
-    renderCatalogGrid();
+    refreshCatalogSections();
   });
 
   els.ratingSelect.addEventListener("change", () => {
     state.minRating = Number(els.ratingSelect.value) || 0;
-    renderGreeting();
-    renderHero();
-    renderCatalogGrid();
+    refreshCatalogSections();
   });
 
   els.sortSelect.addEventListener("change", () => {
     state.sort = els.sortSelect.value;
-    renderCatalogGrid();
+    renderCatalogGrid(true);
   });
 
   els.rouletteOpenBtn.addEventListener("click", spinRoulette);
@@ -3558,19 +3905,19 @@
   });
 
   els.searchInput.addEventListener("focus", () => {
-    if (!els.searchInput.value.trim()) {
-      renderSearchDropdown(true);
-    }
+    renderSearchDropdown(true);
   });
 
   els.clearHistoryBtn.addEventListener("click", () => {
     Store.clearHistory();
-    renderCatalogGrid();
+    renderContinueWatching();
+    renderCatalogGrid(true);
     showToast(t("toastHistoryCleared"));
   });
 
   els.emptyResetBtn.addEventListener("click", () => {
     resetAllFilters();
+    scheduleGlobalSearch("");
     navigateToTab("catalog");
   });
 
@@ -3579,27 +3926,42 @@
     scheduleGlobalSearch(state.search, false);
     renderSearchDropdown();
     if (state.view === "catalog") {
-      renderGreeting();
-      renderHero();
-      renderCollections();
-      renderCatalogGrid(true);
+      clearTimeout(gridDebounceTimer);
+      gridDebounceTimer = setTimeout(() => {
+        if (state.view === "catalog") {
+          refreshCatalogSections({ skipGlobalTrigger: true, includeCollections: true });
+        }
+      }, 110);
     }
   });
+
+  function updateSelectedSearchOption(items) {
+    items.forEach((it, idx) => {
+      const active = idx === globalState.searchActiveIdx;
+      it.classList.toggle("is-selected", active);
+      it.setAttribute("aria-selected", String(active));
+    });
+    const activeEl = items[globalState.searchActiveIdx];
+    if (activeEl) {
+      els.searchInput.setAttribute("aria-activedescendant", activeEl.id);
+      activeEl.scrollIntoView({ block: "nearest" });
+    } else {
+      els.searchInput.removeAttribute("aria-activedescendant");
+    }
+  }
 
   els.searchInput.addEventListener("keydown", (e) => {
     const items = !els.searchDropdown.hidden ? Array.from(els.searchDropdown.querySelectorAll(".search-item")) : [];
     if (e.key === "ArrowDown" && items.length > 0) {
       e.preventDefault();
       globalState.searchActiveIdx = (globalState.searchActiveIdx + 1) % items.length;
-      items.forEach((it, idx) => it.classList.toggle("is-selected", idx === globalState.searchActiveIdx));
-      items[globalState.searchActiveIdx].scrollIntoView({ block: "nearest" });
+      updateSelectedSearchOption(items);
       return;
     }
     if (e.key === "ArrowUp" && items.length > 0) {
       e.preventDefault();
       globalState.searchActiveIdx = globalState.searchActiveIdx <= 0 ? items.length - 1 : globalState.searchActiveIdx - 1;
-      items.forEach((it, idx) => it.classList.toggle("is-selected", idx === globalState.searchActiveIdx));
-      items[globalState.searchActiveIdx].scrollIntoView({ block: "nearest" });
+      updateSelectedSearchOption(items);
       return;
     }
     if (e.key === "Enter") {
@@ -3612,17 +3974,16 @@
       if (Store.addRecentSearch) Store.addRecentSearch(els.searchInput.value);
       scheduleGlobalSearch(els.searchInput.value, true);
       els.searchDropdown.hidden = true;
+      els.searchInput.setAttribute("aria-expanded", "false");
       if (state.view !== "catalog") {
-        state.view = "catalog";
-        state.tab = "catalog";
-        state.activeMovieId = null;
-        window.location.hash = "#catalog";
-        render();
+        navigateToCatalog("catalog");
       } else {
-        renderCatalogGrid(true);
+        refreshCatalogSections({ skipGlobalTrigger: true, includeCollections: true });
       }
     } else if (e.key === "Escape") {
       els.searchDropdown.hidden = true;
+      els.searchInput.setAttribute("aria-expanded", "false");
+      els.searchInput.removeAttribute("aria-activedescendant");
       globalState.searchActiveIdx = -1;
     }
   });
@@ -3630,51 +3991,81 @@
   els.searchSubmit.addEventListener("click", () => {
     scheduleGlobalSearch(els.searchInput.value, true);
     els.searchDropdown.hidden = true;
+    els.searchInput.setAttribute("aria-expanded", "false");
     if (state.view !== "catalog") {
-      state.view = "catalog";
-      state.tab = "catalog";
-      state.activeMovieId = null;
-      window.location.hash = "#catalog";
-      render();
+      navigateToCatalog("catalog");
     } else {
-      renderGreeting();
-      renderHero();
-      renderContinueWatching();
-      renderCollections();
-      renderCatalogGrid(true);
+      refreshCatalogSections({ skipGlobalTrigger: true, includeCollections: true });
     }
   });
 
   els.searchClear.addEventListener("click", () => {
+    clearTimeout(gridDebounceTimer);
     els.searchInput.value = "";
     state.search = "";
+    scheduleGlobalSearch("");
     els.searchClear.hidden = true;
     els.searchDropdown.hidden = true;
+    els.searchInput.setAttribute("aria-expanded", "false");
+    els.searchInput.removeAttribute("aria-activedescendant");
     if (state.view === "catalog") {
-      renderGreeting();
-      renderHero();
-      renderCollections();
-      renderCatalogGrid();
+      refreshCatalogSections({ includeCollections: true });
     }
     els.searchInput.focus();
   });
 
-  els.cinemaBackdrop.addEventListener("click", () => {
+  function closeCinemaWithoutTeardown() {
     exitCinemaMode();
-    if (state.view === "detail" && state.activeMovieId) renderDetailView(state.activeMovieId);
-  });
+    const playerSec = document.getElementById("player-section");
+    const btn = document.getElementById("cinema-mode-btn");
+    if (playerSec) playerSec.classList.remove("is-cinema");
+    if (btn) {
+      btn.classList.remove("is-active");
+      btn.textContent = t("cinemaOn");
+    }
+  }
+
+  els.cinemaBackdrop.addEventListener("click", closeCinemaWithoutTeardown);
+
+  function closeUserMenu() {
+    const userMenu = document.getElementById("user-menu");
+    const pillBtn = document.getElementById("user-pill-btn");
+    if (userMenu && !userMenu.hidden) {
+      userMenu.hidden = true;
+      if (pillBtn) pillBtn.setAttribute("aria-expanded", "false");
+    }
+  }
 
   document.addEventListener("click", (e) => {
     if (!e.target.closest(".search-box")) {
       els.searchDropdown.hidden = true;
+      els.searchInput.setAttribute("aria-expanded", "false");
     }
-    const userMenu = document.getElementById("user-menu");
-    if (userMenu && !e.target.closest(".user-actions")) {
-      userMenu.hidden = true;
+    if (!e.target.closest(".user-actions")) {
+      closeUserMenu();
     }
   });
 
   document.addEventListener("keydown", (e) => {
+    // Modal keyboard focus trap (Tab / Shift+Tab)
+    if (e.key === "Tab" && activeModalEl && !activeModalEl.hidden) {
+      const focusable = getFocusableIn(activeModalEl);
+      if (focusable.length > 0) {
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+          return;
+        }
+        if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+          return;
+        }
+      }
+    }
+
     const isTyping =
       document.activeElement &&
       ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
@@ -3692,13 +4083,11 @@
       return;
     }
     if (e.key === "Escape") {
+      closeUserMenu();
       if (!els.trailerModal.hidden) closeTrailerModal();
       if (!els.rouletteModal.hidden) closeRouletteModal();
       if (els.posterLightbox && !els.posterLightbox.hidden) closePosterLightbox();
-      if (state.cinemaMode) {
-        exitCinemaMode();
-        if (state.view === "detail" && state.activeMovieId) renderDetailView(state.activeMovieId);
-      }
+      if (state.cinemaMode) closeCinemaWithoutTeardown();
     }
   });
 
@@ -3709,7 +4098,6 @@
       const dataUrl = await Store.compressAvatarFile(file);
       await Store.setAvatar(dataUrl);
       renderUserActions();
-      if (state.view === "detail" && state.activeMovieId) renderDetailView(state.activeMovieId);
       if (state.view === "profile") renderProfileView();
       showToast(t("toastAvatarUpdated"));
     } catch (err) {
@@ -3720,7 +4108,16 @@
   els.heroSection.addEventListener("mouseenter", stopHeroAutoplay);
   els.heroSection.addEventListener("mouseleave", startHeroAutoplay);
 
-  window.addEventListener("hashchange", syncFromHash);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      stopHeroAutoplay();
+      clearWarpTimers();
+    } else if (state.view === "catalog" && !els.heroStage.hidden) {
+      startHeroAutoplay();
+    }
+  });
+
+  window.addEventListener("hashchange", () => syncFromHash(true));
 
   // --- PWA Install & Service Worker ---
   if ("serviceWorker" in navigator) {
@@ -3738,7 +4135,7 @@
   window.addEventListener("appinstalled", () => {
     deferredInstallPrompt = null;
     if (els.pwaInstallBtn) els.pwaInstallBtn.hidden = true;
-    showToast("Film Space встановлено як додаток!");
+    showToast(t("pwaInstalledToast"));
   });
 
   if (els.pwaInstallBtn) {
@@ -3753,11 +4150,7 @@
         return;
       }
       const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
-      showToast(
-        isIos
-          ? "На iPhone/iPad: натисніть «Поділитися» → «На екран «Домой»»"
-          : "У меню браузера натисніть «Встановити Film Space» (іконка в адресному рядку)"
-      );
+      showToast(isIos ? t("pwaHintIos") : t("pwaHintDesktop"));
     });
   }
 
@@ -3765,24 +4158,69 @@
     els.footerAdminBtn.addEventListener("click", navigateToAdmin);
   }
 
-  // --- Sticky Header Scroll-Snap (flush to top edge with sharp corners on scroll) ---
+  // --- Sticky Header Scroll-Snap (RAF-throttled with hysteresis to eliminate boundary jitter) ---
+  let headerScrollTicking = false;
+  let headerIsScrolled = false;
   function syncHeaderScrollState() {
+    headerScrollTicking = false;
     if (!els.siteHeader) return;
-    els.siteHeader.classList.toggle("is-scrolled", window.scrollY > 14);
+    const y = window.scrollY;
+    const next = headerIsScrolled ? y > 6 : y > 20;
+    if (next !== headerIsScrolled) {
+      headerIsScrolled = next;
+      els.siteHeader.classList.toggle("is-scrolled", next);
+    }
   }
-  window.addEventListener("scroll", syncHeaderScrollState, { passive: true });
+  window.addEventListener(
+    "scroll",
+    () => {
+      if (!headerScrollTicking) {
+        headerScrollTicking = true;
+        requestAnimationFrame(syncHeaderScrollState);
+      }
+    },
+    { passive: true }
+  );
   syncHeaderScrollState();
 
-  // --- Cloud Sync & Boot ---
+  // --- Cloud Sync & Boot (surgical updates — never destroys active player or unsaved forms!) ---
   applyAtmospherePrefs();
   if (Store.onSync) {
     Store.onSync(() => {
-      heroBuilt = false;
-      render();
+      localDupIndex = null;
+      renderUserActions();
+      updateWatchlistBadge();
+      if (state.view === "catalog") {
+        refreshCatalogSections({ skipGlobalTrigger: true, includeCollections: true });
+      } else if (state.view === "profile") {
+        renderProfileView();
+      } else if (state.view === "detail" && state.activeMovieId) {
+        // Keep active video iframe & comment draft intact; only sync rating & save/watched states
+        const m = getMovieById(state.activeMovieId);
+        if (m) {
+          const saveBtn = document.getElementById("detail-save-btn");
+          const saved = Store.isInWatchlist(m.id);
+          if (saveBtn) {
+            saveBtn.classList.toggle("is-active", saved);
+            saveBtn.textContent = saved ? t("inWatchlist") : t("addWatchlist");
+          }
+          const watchedBtn = document.getElementById("detail-watched-btn");
+          const watched = Store.isWatched(m.id);
+          if (watchedBtn) {
+            watchedBtn.classList.toggle("is-watched", watched);
+            watchedBtn.textContent = watched ? t("watchedBadge") : t("markWatched");
+          }
+          const scoreEl = document.getElementById("detail-rating-score");
+          const votesEl = document.getElementById("detail-rating-votes");
+          const eff = getEffectiveRating(m);
+          if (scoreEl) scoreEl.textContent = `★ ${eff.score} / 10`;
+          if (votesEl) votesEl.textContent = t("votesCount", { n: eff.votes });
+        }
+      }
     });
   }
   els.searchClear.hidden = els.searchInput.value.length === 0;
-  syncFromHash();
+  syncFromHash(false);
   if (Store.initCloud) {
     Store.initCloud();
   }

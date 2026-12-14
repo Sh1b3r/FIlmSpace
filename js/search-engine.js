@@ -19,8 +19,18 @@
     ь: "", э: "e", ю: "yu", я: "ya"
   };
 
+  const MAX_CACHE_ENTRIES = 120;
   const spellCache = new Map();
   const smartSearchCache = new Map();
+
+  function setBounded(map, key, val) {
+    if (map.has(key)) map.delete(key);
+    map.set(key, val);
+    if (map.size > MAX_CACHE_ENTRIES) {
+      const oldest = map.keys().next().value;
+      if (oldest !== undefined) map.delete(oldest);
+    }
+  }
 
   function hasCyrillic(str) {
     return /[а-яёіїєґ]/i.test(str);
@@ -329,7 +339,7 @@
       }
 
       const result = sug && sug.toLowerCase() !== query.toLowerCase() ? sug : null;
-      spellCache.set(cacheKey, result);
+      setBounded(spellCache, cacheKey, result);
       return result;
     } catch {
       return null;
@@ -372,46 +382,23 @@
           items.push(cached);
           continue;
         }
-        const year = show.premiered ? Number(String(show.premiered).slice(0, 4)) : 2020;
-        const rating = show.rating && show.rating.average ? Number(show.rating.average) : 7.4;
         const summary = show.summary ? String(show.summary).replace(/<[^>]+>/g, "").trim() : "";
-        const item = {
-          id: imdb,
-          imdbId: imdb,
-          isGlobal: true,
-          hasFullMeta: false,
-          type: "series",
-          title: show.name || "Untitled",
-          originalTitle: show.name || "Untitled",
-          year: Number.isFinite(year) ? year : 2020,
-          releaseInfo: String(year || ""),
-          rating: Number.isFinite(rating) ? rating : 7.4,
-          votes: Math.round((entry.score || 0.5) * 4000),
-          quality: year >= 2018 ? "4K UHD" : "Full HD",
-          ageRating: "16+",
-          duration: show.averageRuntime ? `~${show.averageRuntime} хв` : "~48 хв",
-          durationMin: show.averageRuntime || 48,
-          country: (show.network && show.network.country && show.network.country.name) || "—",
-          director: "—",
-          budget: "IMDb Global",
-          awards: "",
-          tagline: "",
-          genres: ["Драма"],
-          cast: [],
-          poster: `https://images.metahub.space/poster/medium/${imdb}/img`,
-          posterHd: `https://images.metahub.space/poster/large/${imdb}/img`,
-          backdrop: `https://images.metahub.space/background/medium/${imdb}/img`,
-          description: summary,
-          isNew: year >= 2024,
-          featured: false,
-          sources: [{ label: "Трейлер", voice: "YouTube", url: "" }],
-          seasons: [],
-          seasonsCount: 0,
-          similar: [],
-          initialComments: []
-        };
-        CatalogAPI.rememberItem(item);
-        items.push(item);
+        const item = CatalogAPI.createGlobalItem(
+          {
+            id: imdb,
+            type: "series",
+            name: show.name || "Untitled",
+            releaseInfo: show.premiered ? String(show.premiered).slice(0, 4) : "2020",
+            imdbRating: show.rating && show.rating.average ? String(show.rating.average) : "7.4",
+            popularity: (entry.score || 0.5) * 100,
+            runtime: show.averageRuntime ? `${show.averageRuntime} min` : "48 min",
+            country: (show.network && show.network.country && show.network.country.name) || "—",
+            genres: Array.isArray(show.genres) && show.genres.length ? show.genres : ["Drama"],
+            description: summary
+          },
+          "series"
+        );
+        if (item) items.push(item);
       }
       return items;
     } catch {
@@ -506,11 +493,14 @@
       correctedQuery,
       correctionReason
     };
-    smartSearchCache.set(cacheKey, result);
+    setBounded(smartSearchCache, cacheKey, result);
     return result;
   }
 
   function escapeHtml(str) {
+    if (window.FilmSpaceI18n && window.FilmSpaceI18n.escapeHtml) {
+      return window.FilmSpaceI18n.escapeHtml(str);
+    }
     return String(str ?? "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
@@ -519,19 +509,23 @@
       .replace(/'/g, "&#39;");
   }
 
+  // Safe highlighting: match on raw string first, then escape each segment (never corrupts HTML entities!)
   function highlightMatch(title, rawQuery, correctedQuery = "") {
-    const safeTitle = escapeHtml(title);
+    const rawTitle = String(title ?? "");
     const terms = [correctedQuery, rawQuery]
       .filter(Boolean)
       .flatMap((q) => String(q).trim().split(/\s+/))
       .filter((w) => w.length >= 2);
-    if (!terms.length) return safeTitle;
+    if (!terms.length) return escapeHtml(rawTitle);
 
-    const escaped = terms
+    const escapedTerms = Array.from(new Set(terms))
       .sort((a, b) => b.length - a.length)
       .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-    const rx = new RegExp(`(${escaped.join("|")})`, "gi");
-    return safeTitle.replace(rx, '<mark class="search-hl">$1</mark>');
+    const rx = new RegExp(`(${escapedTerms.join("|")})`, "gi");
+    const parts = rawTitle.split(rx);
+    return parts
+      .map((part, idx) => (idx % 2 === 1 ? `<mark class="search-hl">${escapeHtml(part)}</mark>` : escapeHtml(part)))
+      .join("");
   }
 
   window.FilmSpaceSearch = {

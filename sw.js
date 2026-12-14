@@ -1,4 +1,4 @@
-const CACHE_NAME = "filmspace-shell-v9";
+const CACHE_NAME = "filmspace-shell-v10";
 const MEDIA_CACHE = "filmspace-media-v2";
 const MAX_MEDIA_ENTRIES = 24;
 
@@ -6,6 +6,8 @@ const CORE_ASSETS = [
   "./",
   "./index.html",
   "./FilmSpace.css",
+  "./authorization.html",
+  "./authorization.css",
   "./manifest.webmanifest",
   "./favicon.ico",
   "./logo.webp",
@@ -16,7 +18,8 @@ const CORE_ASSETS = [
   "./js/i18n.js",
   "./js/catalog-api.js",
   "./js/search-engine.js",
-  "./js/app.js"
+  "./js/app.js",
+  "./js/auth.js"
 ];
 
 async function trimCache(cacheName, maxEntries) {
@@ -72,7 +75,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Network-first with lean offline fallback for HTML / CSS / JS
+  // Network-first with strict navigation-only HTML fallback
   event.respondWith(
     fetch(req)
       .then((res) => {
@@ -82,6 +85,14 @@ self.addEventListener("fetch", (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(req).then((cached) => cached || caches.match("./index.html")))
+      .catch(() =>
+        caches.match(req).then((cached) => {
+          if (cached) return cached;
+          if (req.mode === "navigate") {
+            return caches.match("./index.html");
+          }
+          return new Response("", { status: 503, statusText: "Offline" });
+        })
+      )
   );
 });

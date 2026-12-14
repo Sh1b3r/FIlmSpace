@@ -35,10 +35,34 @@
     return window.supabaseClient || null;
   }
 
+  function msg(key, fallback) {
+    return window.FilmSpaceI18n ? window.FilmSpaceI18n.t(key) : fallback;
+  }
+
+  function clearUserScopedLocalData() {
+    [KEYS.WATCHLIST, KEYS.WATCHED, KEYS.SERIES_PROGRESS, KEYS.HISTORY, KEYS.RATINGS, KEYS.COMMENT_LIKES].forEach((k) => {
+      try {
+        localStorage.removeItem(k);
+      } catch {
+        // ignore
+      }
+    });
+    cloud.likedCommentIds = {};
+    cloud.allUserComments = [];
+  }
+
+  function pinGlobalIfCached(movieId) {
+    if (window.FilmSpaceCatalogAPI && window.FilmSpaceCatalogAPI.isGlobalId(movieId)) {
+      const m = window.FilmSpaceCatalogAPI.getCachedById(movieId);
+      if (m) window.FilmSpaceCatalogAPI.rememberItem(m);
+    }
+  }
+
   // In-memory cloud caches hydrated from Supabase
   const cloud = {
     ready: false,
     user: readJSON(KEYS.SESSION, null), // { id, username, email, avatar }
+    lastSyncedUserId: null,
     commentsByMovie: {}, // { [movieId]: [comment, ...] }
     allUserComments: [], // [{ movieId, comment }]
     likedCommentIds: {}, // { [commentId]: true }
@@ -332,8 +356,10 @@
         if (sessionUser) {
           await hydrateProfile(sessionUser);
           await hydrateUserData();
+          cloud.lastSyncedUserId = sessionUser.id;
         } else {
           cloud.user = null;
+          cloud.lastSyncedUserId = null;
           localStorage.removeItem(KEYS.SESSION);
         }
         await Promise.all([hydrateCommunityRatings(), hydrateCustomMovies()]);
@@ -344,17 +370,27 @@
       cloud.ready = true;
       emitSync();
 
-      // Keep auth state synchronized across tabs / refreshes
-      sb.auth.onAuthStateChange(async (_event, session) => {
+      // Keep auth state synchronized across tabs / refreshes without duplicate boot/refresh storms
+      sb.auth.onAuthStateChange(async (event, session) => {
+        if (event === "INITIAL_SESSION") return;
+        const nextUid = session && session.user ? session.user.id : null;
+        if (event === "TOKEN_REFRESHED" && nextUid === cloud.lastSyncedUserId) return;
+
         if (session && session.user) {
+          const userChanged = nextUid !== cloud.lastSyncedUserId;
           await hydrateProfile(session.user);
-          await hydrateUserData();
-        } else {
+          if (userChanged) {
+            await hydrateUserData();
+            cloud.lastSyncedUserId = nextUid;
+            emitSync();
+          }
+        } else if (event === "SIGNED_OUT" || cloud.lastSyncedUserId !== null) {
           cloud.user = null;
-          cloud.allUserComments = [];
+          cloud.lastSyncedUserId = null;
           localStorage.removeItem(KEYS.SESSION);
+          clearUserScopedLocalData();
+          emitSync();
         }
-        emitSync();
       });
     },
 
@@ -369,7 +405,7 @@
       const cleanName = username.trim();
 
       if (!sb) {
-        return { ok: false, error: "Хмарний сервер недоступний. Перевірте підключення до інтернету." };
+        return { ok: false, error: msg("errCloudOffline", "Хмарний сервер недоступний. Перевірте підключення до інтернету.") };
       }
 
       try {
@@ -411,7 +447,7 @@
       const normalizedEmail = email.trim().toLowerCase();
 
       if (!sb) {
-        return { ok: false, error: "Хмарний сервер недоступний. Перевірте підключення до інтернету." };
+        return { ok: false, error: msg("errCloudOffline", "Хмарний сервер недоступний. Перевірте підключення до інтернету.") };
       }
 
       try {
@@ -439,8 +475,9 @@
     async logout() {
       const sb = getClient();
       cloud.user = null;
-      cloud.allUserComments = [];
+      cloud.lastSyncedUserId = null;
       localStorage.removeItem(KEYS.SESSION);
+      clearUserScopedLocalData();
       if (sb) {
         try {
           await sb.auth.signOut();
@@ -453,9 +490,9 @@
 
     async updateUsername(newName) {
       const clean = String(newName || "").trim();
-      if (!clean) return { ok: false, error: "Ім'я не може бути порожнім." };
+      if (!clean) return { ok: false, error: msg("errEmptyName", "Ім'я не може бути порожнім.") };
       const user = this.getCurrentUser();
-      if (!user) return { ok: false, error: "Увійдіть в акаунт, щоб змінити ім'я." };
+      if (!user) return { ok: false, error: msg("errLoginRequired", "Увійдіть в акаунт, щоб виконати цю дію.") };
 
       user.username = clean;
       cloud.user = user;
@@ -505,14 +542,14 @@
     compressAvatarFile(file) {
       return new Promise((resolve, reject) => {
         if (!file || !file.type.startsWith("image/")) {
-          reject(new Error("Оберіть файл зображення (PNG, JPG, WebP)."));
+          reject(new Error(msg("errPickImage", "Оберіть файл зображення (PNG, JPG, WebP).")));
           return;
         }
         const reader = new FileReader();
-        reader.onerror = () => reject(new Error("Не вдалося прочитати файл."));
+        reader.onerror = () => reject(new Error(msg("errReadFile", "Не вдалося прочитати файл.")));
         reader.onload = () => {
           const img = new Image();
-          img.onerror = () => reject(new Error("Пошкоджене зображення."));
+          img.onerror = () => reject(new Error(msg("errCorruptImage", "Пошкоджене зображення.")));
           img.onload = () => {
             const size = 160;
             const canvas = document.createElement("canvas");
@@ -549,6 +586,7 @@
         added = true;
       }
       writeJSON(KEYS.WATCHLIST, list);
+      if (added) pinGlobalIfCached(movieId);
       upsertLibraryRow(movieId);
       return { added, list };
     },
@@ -571,6 +609,7 @@
         watched = true;
       }
       writeJSON(KEYS.WATCHED, list);
+      if (watched) pinGlobalIfCached(movieId);
       upsertLibraryRow(movieId);
       return { watched, list };
     },
@@ -590,6 +629,7 @@
       if (!watchedEps.includes(key)) watchedEps.push(key);
       map[seriesId] = { season, episode, watchedEps };
       writeJSON(KEYS.SERIES_PROGRESS, map);
+      pinGlobalIfCached(seriesId);
       upsertLibraryRow(seriesId);
       return map[seriesId];
     },
@@ -602,6 +642,7 @@
       const list = this.getHistory().filter((item) => item.id !== movieId);
       list.unshift({ id: movieId, viewedAt: new Date().toISOString() });
       writeJSON(KEYS.HISTORY, list.slice(0, 20));
+      pinGlobalIfCached(movieId);
       upsertLibraryRow(movieId);
     },
     clearHistory() {
@@ -612,7 +653,8 @@
         sb.from("user_library")
           .update({ last_viewed_at: null, updated_at: new Date().toISOString() })
           .eq("user_id", user.id)
-          .then(() => {});
+          .then(() => {})
+          .catch(() => {});
       }
     },
 
@@ -631,6 +673,7 @@
       const prev = map[movieId] || 0;
       map[movieId] = value;
       writeJSON(KEYS.RATINGS, map);
+      pinGlobalIfCached(movieId);
 
       // Optimistic community aggregate update
       if (!cloud.communityRatings[movieId]) cloud.communityRatings[movieId] = { sum: 0, count: 0 };
@@ -654,17 +697,20 @@
             },
             { onConflict: "user_id,movie_id" }
           )
-          .then(() => hydrateCommunityRatings().then(emitSync));
+          .then(() => hydrateCommunityRatings())
+          .catch(() => {});
       }
       return map;
     },
 
     // --- Shared Comments ---
     getCommentsForMovie(movie) {
-      if (cloud.commentsByMovie[movie.id]) {
-        return cloud.commentsByMovie[movie.id];
-      }
-      return readJSON(KEYS.COMMENTS, {})[movie.id] || [];
+      const uid = (cloud.user && cloud.user.id) || null;
+      const list = cloud.commentsByMovie[movie.id] || readJSON(KEYS.COMMENTS, {})[movie.id] || [];
+      return list.map((c) => ({
+        ...c,
+        isOwn: Boolean(c.isOwn || (uid && c.userId && c.userId === uid))
+      }));
     },
 
     async fetchCommentsForMovie(movieId) {
@@ -766,9 +812,10 @@
 
     async deleteComment(movieId, commentId) {
       const sb = getClient();
-      if (sb && !String(commentId).startsWith("c-")) {
+      const user = this.getCurrentUser();
+      if (sb && user && user.id && !String(commentId).startsWith("c-")) {
         try {
-          await sb.from("comments").delete().eq("id", commentId);
+          await sb.from("comments").delete().eq("id", commentId).eq("user_id", user.id);
         } catch {
           // ignore
         }
@@ -831,7 +878,7 @@
       const sb = getClient();
       const user = this.getCurrentUser();
       if (!sb || !user || !user.id) {
-        return { ok: false, error: "Увійдіть в акаунт, щоб додавати фільми в хмарний каталог." };
+        return { ok: false, error: msg("errLoginRequired", "Увійдіть в акаунт, щоб додавати фільми в хмарний каталог.") };
       }
 
       const slug =
@@ -885,10 +932,10 @@
     async deleteCustomMovie(movieId) {
       const sb = getClient();
       const user = this.getCurrentUser();
-      if (!sb || !user || !user.id) return { ok: false, error: "Потрібна авторизація." };
+      if (!sb || !user || !user.id) return { ok: false, error: msg("errLoginRequired", "Потрібна авторизація.") };
 
       try {
-        const { error } = await sb.from("custom_movies").delete().eq("id", movieId);
+        const { error } = await sb.from("custom_movies").delete().eq("id", movieId).eq("created_by", user.id);
         if (error) return { ok: false, error: error.message };
         cloud.customMovies = cloud.customMovies.filter((m) => m.id !== movieId);
         writeJSON(KEYS.CUSTOM_MOVIES, cloud.customMovies);
