@@ -4,12 +4,43 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#0d1328">
+  <meta name="application-name" content="FilmSpace">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Film Space">
-  <title>FIlmSpace</title>
+  <meta name="apple-mobile-web-app-title" content="FilmSpace">
+  <title>FilmSpace — Космічний онлайн-кінотеатр</title>
+  <meta name="description" content="FilmSpace — космічний онлайн-кінотеатр із фільмами та серіалами у високій якості, розумним пошуком, добірками, трейлерами та хмарною синхронізацією.">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://filmspace-cinema.vercel.app/">
+
+  <!-- Open Graph / Social Sharing -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="FilmSpace">
+  <meta property="og:title" content="FilmSpace — Космічний онлайн-кінотеатр">
+  <meta property="og:description" content="Фільми та серіали у високій якості, розумний пошук, тематичні добірки, трейлери, кіно-рулетка та хмарна синхронізація профілю.">
+  <meta property="og:url" content="https://filmspace-cinema.vercel.app/">
+  <meta property="og:image" content="https://filmspace-cinema.vercel.app/og-image.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="FilmSpace — Cosmic Online Cinema">
+  <meta property="og:locale" content="uk_UA">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:locale:alternate" content="ru_RU">
+
+  <!-- Twitter / X Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="FilmSpace — Космічний онлайн-кінотеатр">
+  <meta name="twitter:description" content="Фільми та серіали у високій якості, розумний пошук, тематичні добірки, трейлери та хмарна синхронізація.">
+  <meta name="twitter:image" content="https://filmspace-cinema.vercel.app/og-image.png">
+  <meta name="twitter:image:alt" content="FilmSpace — Cosmic Online Cinema">
+
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" href="icons/favicon-32x32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="icons/favicon-16x16.png" type="image/png" sizes="16x16">
+  <link rel="icon" href="favicon.png" type="image/png" sizes="128x128">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" sizes="180x180">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://v3-cinemeta.strem.io" crossorigin>
@@ -18,8 +49,16 @@
   <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="FilmSpace.css">
-  <link rel="icon" href="favicon.ico" sizes="any">
-  <link rel="icon" href="favicon.png" type="image/png" sizes="128x128">
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebSite",
+      "name": "FilmSpace",
+      "url": "https://filmspace-cinema.vercel.app/",
+      "description": "Cosmic online cinema with movies, series, smart search, curated collections, trailers, and cloud profile sync.",
+      "inLanguage": ["uk", "ru", "en"]
+    }
+  </script>
 </head>
 <body>
   <!-- Cosmic animated background -->
@@ -38,11 +77,11 @@
   <!-- Sticky glassmorphic header -->
   <header class="site-header">
     <div class="header-inner">
-      <a href="#catalog" class="brand" id="brand-link" aria-label="Film Space — На головну">
+      <a href="#catalog" class="brand" id="brand-link" aria-label="FilmSpace — На головну">
         <span class="logo-container">
-          <img src="logo.webp" alt="Film Space Logo" class="logo" width="58" height="40" fetchpriority="high">
+          <img src="logo.webp" alt="FilmSpace Logo" class="logo" width="58" height="40" fetchpriority="high">
         </span>
-        <span class="brand-title">Film <span>Space</span></span>
+        <span class="brand-title">Film<span>Space</span></span>
       </a>
 
       <nav class="main-nav" aria-label="Основна навігація">
@@ -190,9 +229,9 @@
     <!-- Footer -->
     <footer class="site-footer">
       <div class="footer-brand">
-        <img src="logo.webp" alt="Film Space" class="footer-logo" loading="lazy" decoding="async">
+        <img src="logo.webp" alt="FilmSpace" class="footer-logo" loading="lazy" decoding="async">
         <div>
-          <strong>Film Space</strong>
+          <strong>FilmSpace</strong>
           <p>Космічна колекція кіно у високій якості</p>
         </div>
       </div>
@@ -200,7 +239,7 @@
         <button type="button" id="pwa-install-btn" class="secondary-btn compact-footer-btn">📲 Встановити додаток</button>
         <button type="button" id="footer-admin-btn" class="secondary-btn compact-footer-btn">🎬 Адмін-панель</button>
       </div>
-      <p class="footer-copy">&copy; 2026 Film Space. Усі права захищено.</p>
+      <p class="footer-copy">&copy; 2026 FilmSpace. Усі права захищено.</p>
     </footer>
   </main>
 
@@ -238,7 +277,7 @@
     <div class="fs-modal-dialog roulette-dialog">
       <div class="fs-modal-head">
         <div>
-          <h2 id="roulette-title">🎲 Кіно-рулетка Film Space</h2>
+          <h2 id="roulette-title">🎲 Кіно-рулетка FilmSpace</h2>
           <p id="roulette-subtitle" class="fs-modal-sub">Підбираємо ідеальний фільм на вечір</p>
         </div>
         <button type="button" class="icon-circle-btn" data-close-modal="roulette" aria-label="Закрити">&times;</button>

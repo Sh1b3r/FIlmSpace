@@ -2,7 +2,7 @@
   "name": "film-space",
   "version": "1.0.0",
   "private": true,
-  "description": "Film Space — Cosmic Online Cinema PWA & Android App",
+  "description": "FilmSpace — Cosmic Online Cinema PWA & Android App",
   "scripts": {
     "prepare:www": "node scripts/prepare-www.js",
     "android:sync": "npm run prepare:www && npx cap sync android"

@@ -1,6 +1,6 @@
 {
   "appId": "com.filmspace.cinema",
-  "appName": "Film Space",
+  "appName": "FilmSpace",
   "webDir": "www",
   "server": {
     "androidScheme": "https"

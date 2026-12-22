@@ -1,4 +1,4 @@
-const CACHE_NAME = "filmspace-shell-v10";
+const CACHE_NAME = "filmspace-shell-v11";
 const MEDIA_CACHE = "filmspace-media-v2";
 const MAX_MEDIA_ENTRIES = 24;
 
@@ -10,6 +10,7 @@ const CORE_ASSETS = [
   "./authorization.css",
   "./manifest.webmanifest",
   "./favicon.ico",
+  "./favicon.png",
   "./logo.webp",
   "./js/supabase-config.js",
   "./js/movies.js",

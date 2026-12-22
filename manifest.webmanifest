@@ -1,6 +1,6 @@
 {
-  "name": "FIlmSpace",
-  "short_name": "FIlmSpace",
+  "name": "FilmSpace",
+  "short_name": "FilmSpace",
   "description": "Космічний онлайн-кінотеатр із фільмами, серіалами, колекціями та хмарною синхронізацією.",
   "start_url": "./index.html",
   "scope": "./",

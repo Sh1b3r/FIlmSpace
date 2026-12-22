@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /authorization.html
+
+Sitemap: https://filmspace-cinema.vercel.app/sitemap.xml

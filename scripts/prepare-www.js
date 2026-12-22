@@ -13,6 +13,9 @@ const files = [
   "sw.js",
   "favicon.ico",
   "favicon.png",
+  "og-image.png",
+  "robots.txt",
+  "sitemap.xml",
   "logo.png",
   "logo.webp"
 ];

@@ -4,16 +4,44 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#0d1328">
+  <meta name="application-name" content="FilmSpace">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <title>FIlmSpace</title>
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="FilmSpace">
+  <title>FilmSpace — Авторизація</title>
+  <meta name="description" content="Увійдіть або створіть акаунт FilmSpace, щоб зберігати обрані фільми, оцінки, історію переглядів та коментарі в хмарі.">
+  <meta name="robots" content="noindex, follow">
+  <link rel="canonical" href="https://filmspace-cinema.vercel.app/authorization.html">
+
+  <!-- Open Graph / Social Sharing -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="FilmSpace">
+  <meta property="og:title" content="FilmSpace — Авторизація">
+  <meta property="og:description" content="Увійдіть або створіть акаунт FilmSpace, щоб зберігати улюблені фільми, оцінки та коментарі в хмарі.">
+  <meta property="og:url" content="https://filmspace-cinema.vercel.app/authorization.html">
+  <meta property="og:image" content="https://filmspace-cinema.vercel.app/og-image.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="FilmSpace — Cosmic Online Cinema">
+
+  <!-- Twitter / X Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="FilmSpace — Авторизація">
+  <meta name="twitter:description" content="Увійдіть або створіть акаунт FilmSpace для хмарної синхронізації обраного, оцінок та історії.">
+  <meta name="twitter:image" content="https://filmspace-cinema.vercel.app/og-image.png">
+  <meta name="twitter:image:alt" content="FilmSpace — Cosmic Online Cinema">
+
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" href="icons/favicon-32x32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="icons/favicon-16x16.png" type="image/png" sizes="16x16">
+  <link rel="icon" href="favicon.png" type="image/png" sizes="128x128">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" sizes="180x180">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="authorization.css">
-  <link rel="icon" href="favicon.ico" sizes="any">
-  <link rel="icon" href="favicon.png" type="image/png" sizes="128x128">
 </head>
 <body>
   <div class="cosmos-bg" aria-hidden="true">
@@ -26,12 +54,12 @@
   </div>
 
   <main class="auth-shell">
-    <a href="index.html" class="back-home" id="auth-back-home">← Повернутись до Film Space</a>
+    <a href="index.html" class="back-home" id="auth-back-home">← Повернутись до FilmSpace</a>
 
     <section class="body2" aria-label="Авторизація">
       <div class="auth-brand">
-        <img src="logo.webp" alt="Film Space Logo" class="auth-logo">
-        <span class="auth-brand-name">Film <span>Space</span></span>
+        <img src="logo.webp" alt="FilmSpace Logo" class="auth-logo">
+        <span class="auth-brand-name">Film<span>Space</span></span>
       </div>
 
       <div class="auth-tabs" role="tablist">
@@ -64,7 +92,7 @@
       <!-- REGISTER FORM -->
       <form id="register-form" class="auth-form" hidden novalidate>
         <h1>Створити акаунт</h1>
-        <p class="auth-subtitle">Приєднуйтесь до Film Space та зберігайте улюблені фільми.</p>
+        <p class="auth-subtitle">Приєднуйтесь до FilmSpace та зберігайте улюблені фільми.</p>
 
         <div class="avatar-picker">
           <label for="reg-avatar" class="avatar-preview-btn" title="Додати аватарку">

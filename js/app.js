@@ -695,7 +695,7 @@
     els.detailView.innerHTML = `
       <div class="detail-topbar">
         <button type="button" class="back-btn" id="detail-loading-back">${escapeHtml(t("backToCatalog"))}</button>
-        <div class="breadcrumbs">Film Space / <strong>${escapeHtml(movieId)}</strong></div>
+        <div class="breadcrumbs">FilmSpace / <strong>${escapeHtml(movieId)}</strong></div>
       </div>
       <div class="detail-loading-card">
         <div class="detail-loading-spinner" aria-hidden="true"></div>
@@ -2181,6 +2181,8 @@
       return;
     }
 
+    document.title = `${movie.title} — FilmSpace`;
+
     const saved = Store.isInWatchlist(movie.id);
     const watched = Store.isWatched(movie.id);
     const userRating = Store.getUserRating(movie.id);
@@ -3011,10 +3013,11 @@
       .map((entry) => ({ ...entry, movie: getMovieById(entry.movieId) }))
       .filter((entry) => entry.movie);
 
+    document.title = `${t("profileTitle")} — FilmSpace`;
     els.profileView.innerHTML = `
       <div class="detail-topbar">
         <button type="button" class="back-btn" id="profile-back-btn">${escapeHtml(t("backToCatalog"))}</button>
-        <div class="breadcrumbs">Film Space / <strong>${escapeHtml(t("profileTitle"))}</strong></div>
+        <div class="breadcrumbs">FilmSpace / <strong>${escapeHtml(t("profileTitle"))}</strong></div>
       </div>
 
       <div class="profile-header-card">
@@ -3431,10 +3434,11 @@
     const customList = Store.getCustomMovies ? Store.getCustomMovies() : [];
     const savedTmdbKey = Store.getTmdbApiKey ? Store.getTmdbApiKey() : "";
 
+    document.title = `${t("adminBreadcrumb")} — FilmSpace`;
     els.adminView.innerHTML = `
       <div class="detail-topbar">
         <button type="button" class="back-btn" id="admin-back-btn">${escapeHtml(t("backToCatalog"))}</button>
-        <div class="breadcrumbs">Film Space / <strong>${escapeHtml(t("adminBreadcrumb"))}</strong></div>
+        <div class="breadcrumbs">FilmSpace / <strong>${escapeHtml(t("adminBreadcrumb"))}</strong></div>
       </div>
 
       <div class="admin-card">
